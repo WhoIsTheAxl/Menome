@@ -199,6 +199,13 @@ public final class GameServerManager {
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
                 pb.environment().put("BOX64_LOG", "1");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
+                // Dynarec on Android can mis-translate certain instructions and
+                // segfault early (SIGSEGV right after lib load). SAFEFLAGS=2
+                // trades a little speed for correctness and has fixed similar
+                // early crashes in the wild; SHOWSEGV keeps a register dump on
+                // failure for further diagnosis.
+                pb.environment().put("BOX64_DYNAREC_SAFEFLAGS", "2");
+                pb.environment().put("BOX64_SHOWSEGV", "1");
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {

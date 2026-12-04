@@ -446,15 +446,34 @@ final class MapAssets {
         File dir = mapsDir(store);
         File pack = packFile(store);
         dir.mkdirs();
-        if (!pack.exists() || pack.length() < PACK_MIN_BYTES) {
-            downloadPack(pack);
+        // Retry the whole download+verify cycle so a corrupt/stale pack from a
+        // previous run is re-fetched instead of failing forever.
+        Exception last = null;
+        for (int attempt = 1; attempt <= PACK_ATTEMPTS; attempt++) {
+            try {
+                if (!pack.exists() || pack.length() < PACK_MIN_BYTES) {
+                    downloadPack(pack);
+                }
+                synchronized (LOCK) {
+                    if (indexed && !byGame.isEmpty()) return;
+                    verifyPack(pack);
+                    extractPack(store, pack);
+                    buildIndex(store);
+                }
+                return;
+            } catch (Exception e) {
+                last = e;
+                L.e("maps: ensurePack attempt " + attempt + " failed: " + e);
+                try { pack.delete(); } catch (Throwable ignored) {}
+                try { Thread.sleep(attempt * 5000L); }
+                catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
         }
-        synchronized (LOCK) {
-            if (indexed && !byGame.isEmpty()) return;
-            verifyPack(pack);
-            extractPack(store, pack);
-            buildIndex(store);
-        }
+        if (last != null) throw last;
+        throw new IOException("maps: ensurePack failed");
     }
 
     private static void downloadPack(File pack) throws Exception {
