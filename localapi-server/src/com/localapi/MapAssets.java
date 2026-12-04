@@ -91,10 +91,114 @@ final class MapAssets {
         sStore = store;
         loadIndex(store);
         startPackThread(store);
+        try { ensureSyntheticBedWars(store); } catch (Throwable t) {
+            L.e("maps: synthetic bedwars failed: " + t);
+        }
+    }
+
+    /**
+     * Synthesize a BedWars (g1008) map bundle from the runtime bundle's
+     * maps/g1008/m1008_2 directory when the official maps pack is not
+     * available. The GameServer ships its own map files; zipping them here
+     * lets the client download + extract the map the same way it would from
+     * the CDN. Best-effort: no-op if the bundle map dir is absent.
+     */
+    static void ensureSyntheticBedWars(StateStore store) {
+        synchronized (LOCK) {
+            if (byGame != null && byGame.containsKey("g1008")) return;
+            File bundleDir = new File(store.baseDir(), "gameserver-bundle");
+            File mapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
+            if (!mapDir.isDirectory()) return;
+            File mapsDir = mapsDir(store);
+            String zipName = "m1008_2.1700000000000.zip";
+            File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
+            if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
+            if (!zipFile.exists() || zipFile.length() == 0) {
+                // zip the contents of mapDir (flat, no top-level dir)
+                try {
+                    java.util.zip.ZipOutputStream zos =
+                            new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zipFile));
+                    try {
+                        zipDirContents(mapDir, "", zos);
+                    } finally {
+                        try { zos.close(); } catch (Throwable ignored) {}
+                    }
+                    L.i("maps: synthetic bedwars zip created (" + zipFile.length() + " bytes)");
+                } catch (Throwable t) {
+                    L.e("maps: synthetic zip failed: " + t);
+                    try { zipFile.delete(); } catch (Throwable ignored) {}
+                    return;
+                }
+            }
+            if (!zipFile.exists() || zipFile.length() == 0) return;
+            JSONObject entry = new JSONObject();
+            entry.put("mapId", "m1008_2");
+            entry.put("mapName", "m1008_2");
+            entry.put("zipName", zipName);
+            entry.put("zipKey", "sandbox/games/maps/" + zipName);
+            entry.put("bytes", zipFile.length());
+            entry.put("version", 1);
+            entry.put("tsMs", 1700000000000L);
+            if (byGame == null) byGame = new java.util.HashMap<String, JSONObject>();
+            byGame.put("g1008", entry);
+            if (byKey == null) byKey = new java.util.HashMap<String, File>();
+            byKey.put("sandbox/games/maps/" + zipName, zipFile);
+            indexed = true;
+            // persist a minimal index so restarts are fast
+            try {
+                JSONObject idx = new JSONObject();
+                JSONObject games = new JSONObject();
+                games.put("g1008", entry);
+                idx.put("games", games);
+                org.json.JSONArray files = new org.json.JSONArray();
+                files.put("sandbox/games/maps/" + zipName);
+                idx.put("files", files);
+                idx.put("packSha256", "synthetic");
+                File idxFile = indexFile(store);
+                idxFile.getParentFile().mkdirs();
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(idxFile);
+                fos.write(idx.toString().getBytes("UTF-8"));
+                fos.close();
+            } catch (Throwable t) {
+                L.e("maps: synthetic index persist failed: " + t);
+            }
+            L.i("maps: synthetic bedwars entry registered (g1008)");
+        }
+    }
+
+    private static void zipDirContents(File dir, String prefix,
+            java.util.zip.ZipOutputStream zos) throws Exception {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File c : children) {
+            String name = prefix.isEmpty() ? c.getName() : (prefix + "/" + c.getName());
+            if (c.isDirectory()) {
+                // directory entry
+                java.util.zip.ZipEntry de = new java.util.zip.ZipEntry(name + "/");
+                zos.putNextEntry(de);
+                zos.closeEntry();
+                zipDirContents(c, name, zos);
+            } else {
+                java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);
+                zos.putNextEntry(e);
+                java.io.FileInputStream in = new java.io.FileInputStream(c);
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+                } finally {
+                    in.close();
+                }
+                zos.closeEntry();
+            }
+        }
     }
 
     /** scriptType -> map bundle entry, or null (also accepts "1008" form). */
     static JSONObject entryForGame(String scriptType) {
+        if (sStore != null) {
+            try { ensureSyntheticBedWars(sStore); } catch (Throwable ignored) {}
+        }
         if (!indexed && sStore != null) {
             synchronized (LOCK) {
                 if (!indexed) {
