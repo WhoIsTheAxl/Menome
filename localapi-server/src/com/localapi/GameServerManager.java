@@ -55,7 +55,7 @@ public final class GameServerManager {
     private static final String[] GS_LIB_NAMES = new String[]{
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b3"; // bump to restage (BedWars ScriptMain.lua + BedWarServer.lua integrated)
+    private static final String STAGE_VERSION = "g1008-b4"; // bump to restage (base tree merge + stubs + guarded inits; host-run clean)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();

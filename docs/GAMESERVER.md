@@ -187,7 +187,7 @@ and untars it. Contents (assembled from the retail client APK + a BedWars map):
   (git blob sha 4b7c77505b770bf736e49978fd36f0c3fc1aa096), together with its
   dependencies `game/BedWarServer.lua` (3196 B) and `hall/BedWarServer.lua`
   (1996 B). Map-pack copies remain encrypted (magic 09 ac 0a d5...) and were
-  not used. `STAGE_VERSION` bumped to "g1008-b3" to force a restage.
+  not used. `STAGE_VERSION` bumped to "g1008-b4" to force a restage (host-run clean).
 - `GameSetting/g1001_g1030/BedWar/` — item/building/house templates
 - `maps/g1008/m1008_2/` — BedWars map data (from `mega_engine_map_x`)
 
@@ -195,7 +195,7 @@ Not included (optional / not available in plain form): `Media/` tree, `Setting/`
 (engine setting, unused on Linux), `recipe/`, `bt/` (behaviac trees, optional
 for AI). The GameServer tolerates their absence.
 
-Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b3") in
+Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b4") in
 `GameServerManager`; bumped to force a restage after integrating the BedWars
 scripts.
 
