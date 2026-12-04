@@ -94,8 +94,28 @@ jobs:
       - name: Launch app + wait for local API
         run: |
           adb -s 127.0.0.1:5555 shell am start -n com.sandboxol.blockmango/.EchoesActivity
-          # Allow time for the embedded server to boot + stage the runtime bundle.
-          sleep 120
+          # Allow time for the embedded server to boot + stage/download the
+          # runtime bundle and the 47 MB maps pack.
+          sleep 180
+
+      - name: Expose local API to the runner
+        run: |
+          adb -s 127.0.0.1:5555 reverse tcp:18080 tcp:18080
+          for i in $(seq 1 30); do
+            if curl -sS --max-time 5 http://127.0.0.1:18080/health >/tmp/health.json 2>/dev/null; then
+              echo "local API reachable"; cat /tmp/health.json; echo; break
+            fi
+            sleep 5
+          done
+
+      - name: Query BedWars/maps diagnostics
+        run: |
+          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+            http://127.0.0.1:18080/localapi/diagnostics/maps -o maps.json || true
+          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+            http://127.0.0.1:18080/localapi/diagnostics/gs -o gs.json || true
+          echo "=== maps.json ==="; cat maps.json 2>/dev/null || true; echo
+          echo "=== gs.json ==="; cat gs.json 2>/dev/null || true; echo
 
       - name: Capture logcat (always)
         if: always()
@@ -114,6 +134,17 @@ jobs:
           path: logcat.txt
           retention-days: 3
 
+      - name: Upload diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redroid-diagnostics
+          path: |
+            maps.json
+            gs.json
+            health.json
+          retention-days: 3
+
       - name: Smoke-test assertions
         run: |
           if grep -qi "FATAL EXCEPTION" logcat.txt; then
@@ -122,6 +153,32 @@ jobs:
           if ! grep -qi "local api is UP\|localapi.*UP\|boot: local api is UP" logcat.txt; then
             echo "WARN: 'local api is UP' marker not found in logcat (may be logged to file only)"
           fi
+          if grep -qi "MAP_LOOKUP_MISS" logcat.txt; then
+            echo "FAIL: map lookup miss detected"; exit 1
+          fi
+          if ! grep -qi "skins: catalog seeded\|skins: catalog loaded" logcat.txt; then
+            echo "WARN: skins catalog seed/load marker not found"
+          fi
+          python3 - <<'PY'
+          import json, sys
+          try:
+              m = json.load(open('maps.json'))
+          except Exception as e:
+              print('FAIL: could not parse maps.json:', e); sys.exit(1)
+          print('maps indexed=%s gameCount=%s hasIndex=%s' %
+                (m.get('indexed'), m.get('gameCount'), m.get('hasIndex')))
+          if not m.get('indexed') or not m.get('hasIndex'):
+              print('FAIL: maps not indexed'); sys.exit(1)
+          if (m.get('gameCount') or 0) < 1:
+              print('FAIL: no game maps indexed'); sys.exit(1)
+          try:
+              g = json.load(open('gs.json'))
+          except Exception as e:
+              print('FAIL: could not parse gs.json:', e); sys.exit(1)
+          print('gameServer alive=%s gameAddr=%s' % (g.get('alive'), g.get('gameAddr')))
+          if not g.get('alive'):
+              print('FAIL: GameServer not alive'); sys.exit(1)
+          PY
           echo "Smoke test completed without crash"
 
       - name: Teardown Redroid
