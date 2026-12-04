@@ -53,7 +53,8 @@ public final class GameServerManager {
      *  assets under assets/gameserver/lib/ and extracted into the bundle dir
      *  so box64 can resolve them via BOX64_LD_LIBRARY_PATH. */
     private static final String[] GS_LIB_NAMES = new String[]{
-            "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6"};
+            "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
+            "ld-linux-x86-64.so.2"};
     private static final String STAGE_VERSION_FILE = "stage-version";
     private static final String STAGE_VERSION = "g1008-b4"; // bump to restage (base tree merge + stubs + guarded inits; host-run clean)
     private static final String ASSET_VERSION_FILE = "asset-version";
@@ -141,6 +142,16 @@ public final class GameServerManager {
                     L.i("gs: not started (binary=false)");
                     return;
                 }
+                // If another app process already owns the monitor/GameServer,
+                // stand by instead of launching a duplicate.
+                if (MonitorServer.probe()) {
+                    L.i("gs: monitor already serving (sibling owns GameServer) — standing by");
+                    return;
+                }
+                if (isAlive()) {
+                    L.i("gs: GameServer already alive — standing by");
+                    return;
+                }
                 MonitorServer.start();
                 sLogDir = resolveLogDir();
                 writeServerConfig(cfg);
@@ -179,6 +190,15 @@ public final class GameServerManager {
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
                     pb.environment().put("LD_LIBRARY_PATH", lp);
                 }
+                // The box64 build here is Android-native (bionic) and by
+                // default WRAPS glibc libs onto the Android (bionic) native
+                // ones, which lack glibc internals (__libc_start_main,
+                // __ctype_b_loc, ...) and crash the glibc GameServer. Force
+                // the bundled x86_64 glibc libs to be EMULATED instead.
+                pb.environment().put("BOX64_EMULATED_LIBS",
+                        "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
+                pb.environment().put("BOX64_LOG", "1");
+                pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {

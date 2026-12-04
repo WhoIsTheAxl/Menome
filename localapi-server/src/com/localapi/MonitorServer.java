@@ -53,10 +53,25 @@ public final class MonitorServer {
 
     private MonitorServer() {}
 
+    /** Probe whether a monitor is already serving on the loopback port. */
+    public static boolean probe() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(
+                    java.net.InetAddress.getLoopbackAddress(), PORT), 250);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Bind + accept loop. Idempotent; failures are logged, never fatal. */
     public static void start() {
         synchronized (LOCK) {
             if (sListener != null && !sListener.isClosed()) return;
+            if (probe()) {
+                L.i("monitor: already serving on 127.0.0.1:" + PORT + " (sibling) — standing by");
+                return;
+            }
             try {
                 sListener = new ServerSocket();
                 sListener.bind(new InetSocketAddress(

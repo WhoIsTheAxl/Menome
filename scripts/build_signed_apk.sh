@@ -133,9 +133,9 @@ fi
 echo "== inject x86_64 glibc libs (for box64) =="
 LIBS_DIR="$BUILD/gstmp/assets/gameserver/lib"
 mkdir -p "$LIBS_DIR"
-for lname in libc.so.6 libm.so.6 libgcc_s.so.1 libstdc++.so.6; do
+for lname in libc.so.6 libm.so.6 libgcc_s.so.1 libstdc++.so.6 ld-linux-x86-64.so.2; do
   src=""
-  for cand in "/usr/lib/x86_64-linux-gnu/$lname" "/lib/x86_64-linux-gnu/$lname"; do
+  for cand in "/usr/lib/x86_64-linux-gnu/$lname" "/lib/x86_64-linux-gnu/$lname" "/lib64/$lname"; do
     if [ -f "$cand" ]; then src="$cand"; break; fi
   done
   if [ -n "$src" ]; then
