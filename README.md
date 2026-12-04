@@ -24,8 +24,9 @@ its resource/asset pipeline — so that the features below can be built on facts
 deliverable, but the repository now carries Volkr-Learn's embedded local API server
 (`localapi-server/`, 24 Java files) and the patch pipeline that injects it into the client
 (`scripts/`, `.github/workflows/`) — the same server and patches, with its asset links re-pointed at
-Menome's own releases. See [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md). Nothing is committed
-or pushed yet.
+Menome's own releases. See [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md). The local API server, the patch
+pipeline and the engine-10068 game server (Box64 + BedWars) are committed and
+buildable; the signed APK lands in `builds/` (see [`scripts/build_signed_apk.sh`](scripts/build_signed_apk.sh)).
 
 The first hard evidence has arrived, including **the app itself**. Three artifacts were downloaded
 and opened directly — the 1.24.4 APK, its own game table (`ScriptSetting.csv`) and a 149 MiB map pack —
@@ -74,6 +75,20 @@ third-party reverse-engineering work rather than official documentation:
 **[V]** now exists for the data layer *and* for the APK's own resource tree — the game table, a map
 pack and the 1.24.4 APK were all inspected here. What remains a hypothesis is the engine's *behaviour*
 and the game protocol: no packet has been captured, and nothing has been executed.
+
+## Building the patched APK
+
+Prerequisites: Java 17+, Python 3, a base `1.24.4` APK placed at
+`/tmp/bmgo-1.24.4.apk` (or `BASE_APK=...`).
+
+```sh
+export PATH=/tmp/jdk/bin:$PATH   # if java is not on PATH
+BASE_APK=/tmp/bmgo-1.24.4.apk OUT_DIR=./builds bash scripts/build_signed_apk.sh
+```
+
+The script decompiles, applies the patches, builds the embedded server dex,
+injects Box64 + the GameServer asset, and signs with the debug keystore.
+Production signing needs `KEYSTORE`/`KS_PASS`/`KS_ALIAS`.
 
 ## Licensing
 

@@ -1,6 +1,7 @@
 # build outputs and downloaded toolchains (rebuilt by scripts/)
 build/
 dist/
+builds/
 .javatools/
 *.idsig
 
