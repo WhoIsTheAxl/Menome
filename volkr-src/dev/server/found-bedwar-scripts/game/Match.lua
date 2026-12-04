@@ -28,6 +28,14 @@ local function get(t, k, default)
     if type(t) == "table" and t[k] ~= nil then return t[k] end
     return default
 end
+local function argsStr(...)
+    local n = select("#", ...)
+    local parts = {}
+    for i = 1, n do
+        parts[i] = tostring(select(i, ...))
+    end
+    return table.concat(parts, ", ")
+end
 
 function M:setupTeams()
     safe("setupTeams", function()
@@ -93,6 +101,7 @@ function M:setAllowPvp(value)
 end
 
 function M:init()
+    SLOG("GameMatch:init ENTRY", 1)
     M.Teams = M.Teams or {}
     M.beds = M.beds or {}
     M.respawnCounts = M.respawnCounts or {}
@@ -103,6 +112,7 @@ function M:init()
     safe("init setupTeams", function() M:setupTeams() end)
     safe("init initBeds", function() M:initBeds() end)
     SLOG("GameMatch:init (BedWars match flow) done", 0)
+    SLOG("GameMatch:init EXIT", 1)
 end
 
 function M:initMatch()
@@ -130,11 +140,13 @@ function M:onGameInit(config)
 end
 
 function M:onGameStart()
+    SLOG("GameMatch:onGameStart ENTRY", 1)
     safe("onGameStart", function()
         M.started = true
         M:setAllowPvp(false)
         SLOG("GameMatch: game started, prepareTime=" .. tostring(M.prepareTime), 0)
     end)
+    SLOG("GameMatch:onGameStart EXIT", 1)
 end
 
 function M:enablePvp()
@@ -154,6 +166,7 @@ function M:playerTeam(playerId)
 end
 
 function M:destroyBed(teamId)
+    SLOG("GameMatch:destroyBed ENTRY teamId=" .. tostring(teamId), 1)
     safe("destroyBed", function()
         if M.beds[teamId] == nil then return end
         M.beds[teamId] = false
@@ -166,6 +179,7 @@ function M:destroyBed(teamId)
         end)
         M:checkWinCondition()
     end)
+    SLOG("GameMatch:destroyBed EXIT teamId=" .. tostring(teamId), 1)
 end
 
 function M:destroyAllBeds()
@@ -175,6 +189,7 @@ function M:destroyAllBeds()
 end
 
 function M:onPlayerDeath(playerId, killerId)
+    SLOG("GameMatch:onPlayerDeath ENTRY playerId=" .. tostring(playerId) .. " killerId=" .. tostring(killerId), 1)
     safe("onPlayerDeath", function()
         M.respawnCounts[playerId] = (M.respawnCounts[playerId] or 0) + 1
         local count = M.respawnCounts[playerId]
@@ -194,6 +209,7 @@ function M:onPlayerDeath(playerId, killerId)
             M:eliminatePlayer(playerId)
         end
     end)
+    SLOG("GameMatch:onPlayerDeath EXIT playerId=" .. tostring(playerId), 1)
 end
 
 function M:eliminatePlayer(playerId)
@@ -211,6 +227,7 @@ function M:eliminatePlayer(playerId)
 end
 
 function M:checkWinCondition()
+    SLOG("GameMatch:checkWinCondition ENTRY", 1)
     safe("checkWinCondition", function()
         if M.gameOver then return end
         local aliveTeams = {}
@@ -234,6 +251,7 @@ function M:checkWinCondition()
             end)
         end
     end)
+    SLOG("GameMatch:checkWinCondition EXIT", 1)
 end
 
 function M:onPlayerJoin(playerId, teamId)
@@ -266,7 +284,7 @@ end
 local mt = { __index = function(t, k)
     if rawget(t, k) == nil then
         local f = function(self, ...)
-            SLOG("GameMatch." .. tostring(k) .. " called (no-op sink)", 3)
+            SLOG("GameMatch." .. tostring(k) .. " called (no-op sink) args=[" .. argsStr(...) .. "]", 1)
             return self
         end
         rawset(t, k, f)
