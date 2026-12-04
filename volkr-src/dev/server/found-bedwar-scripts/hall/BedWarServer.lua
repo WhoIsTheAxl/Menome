@@ -44,15 +44,23 @@ require "common.data.GameLicense"
 
 require "common.manager.GameInfoManager"
 
-PlayerListener:init()
-DBDataListener:init()
-BlockListener:init()
-CustomListener:init()
-ActivityListener:init()
-BaseMain:setGameType(GameType)
-HostApi.setNeedFoodStats(false)
-HostApi.setFoodHeal(false)
-GameInfoManager.Instance()
+local function SLOG(msg, level)
+    if HostApi and HostApi.log then pcall(HostApi.log, tostring(msg), level or 0) end
+end
+local function safeInit(name, fn)
+    local ok, err = pcall(fn)
+    if not ok then SLOG("hall.BedWarServer: " .. name .. " init failed: " .. tostring(err), 2) end
+end
+safeInit("PlayerListener", function() PlayerListener:init() end)
+safeInit("DBDataListener", function() DBDataListener:init() end)
+safeInit("BlockListener", function() BlockListener:init() end)
+safeInit("CustomListener", function() CustomListener:init() end)
+safeInit("ActivityListener", function() ActivityListener:init() end)
+pcall(function() BaseMain:setGameType(GameType) end)
+pcall(function() HostApi.setNeedFoodStats(false) end)
+pcall(function() HostApi.setFoodHeal(false) end)
+pcall(function() GameInfoManager.Instance() end)
+SLOG("hall.BedWarServer: module-level init complete", 0)
 
 BedWarServer = {}
 

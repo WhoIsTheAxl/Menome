@@ -1,6 +1,7 @@
 package com.localapi;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -53,6 +54,102 @@ public class LocalHttpd extends NanoHTTPD {
         if ("GET".equals(verb) && "/localapi/diagnostics/maps".equals(uri)) {
             L.i("MAP_DIAG endpoint requested");
             return respond(MapAssets.diagnosticsJson(store));
+        }
+        // Diagnostics / logging endpoints (powerful observability).
+        if ("GET".equals(verb) && uri != null && uri.startsWith("/localapi/diagnostics/")) {
+            String sub = uri.substring("/localapi/diagnostics/".length());
+            if (sub.startsWith("logs")) {
+                int n = 200;
+                int minLevel = L.TRACE;
+                String tag = null;
+                try {
+                    String qn = session.getParameters().get("n") == null ? null
+                            : session.getParameters().get("n").get(0);
+                    if (qn != null) n = Integer.parseInt(qn);
+                } catch (Throwable ignored) {}
+                try {
+                    String ql = session.getParameters().get("level") == null ? null
+                            : session.getParameters().get("level").get(0);
+                    if (ql != null) minLevel = parseLevel(ql);
+                } catch (Throwable ignored) {}
+                try {
+                    String qt = session.getParameters().get("tag") == null ? null
+                            : session.getParameters().get("tag").get(0);
+                    if (qt != null && !qt.isEmpty()) tag = qt;
+                } catch (Throwable ignored) {}
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (L.Entry e : L.recentEntries(n, minLevel, tag)) {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("ts", e.ts);
+                    o.put("level", e.levelName());
+                    o.put("tag", e.tag);
+                    o.put("thread", e.thread);
+                    o.put("caller", e.caller);
+                    o.put("message", e.message);
+                    if (e.throwable != null) o.put("throwable", e.throwable);
+                    arr.put(o);
+                }
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                out.put("ringSize", L.ringSize());
+                out.put("threshold", L.levelName(L.getThreshold()));
+                out.put("entries", arr);
+                return respond(out.toString());
+            }
+            if (sub.startsWith("metrics")) {
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                org.json.JSONObject c = new org.json.JSONObject();
+                for (java.util.Map.Entry<String, Long> kv : L.countersSnapshot().entrySet()) {
+                    c.put(kv.getKey(), kv.getValue());
+                }
+                out.put("counters", c);
+                out.put("ringSize", L.ringSize());
+                org.json.JSONObject gs = new org.json.JSONObject();
+                gs.put("alive", GameServerManager.isAlive());
+                gs.put("gameAddr", GameServerManager.gameAddr());
+                out.put("gameServer", gs);
+                return respond(out.toString());
+            }
+            if (sub.startsWith("crash")) {
+                // tail of crash.log
+                File crashFile = (L.getLogDir() == null)
+                        ? new File("log/crash.log")
+                        : new File(L.getLogDir(), "crash.log");
+                String text = readTailFile(null, crashFile.getAbsolutePath(), 64 * 1024);
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                out.put("crash", text);
+                return respond(out.toString());
+            }
+            if (sub.startsWith("level")) {
+                String set = null;
+                try {
+                    set = session.getParameters().get("set") == null ? null
+                            : session.getParameters().get("set").get(0);
+                } catch (Throwable ignored) {}
+                if (set != null && !set.isEmpty()) {
+                    L.setThreshold(parseLevel(set));
+                }
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                out.put("threshold", L.levelName(L.getThreshold()));
+                return respond(out.toString());
+            }
+            if (sub.startsWith("gs") || sub.startsWith("gameserver")) {
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                out.put("alive", GameServerManager.isAlive());
+                out.put("gameAddr", GameServerManager.gameAddr());
+                out.put("ringSize", L.ringSize());
+                return respond(out.toString());
+            }
+            // default: dump recent ring as text-ish json
+            org.json.JSONObject out = new org.json.JSONObject();
+            out.put("code", 1);
+            out.put("ringSize", L.ringSize());
+            out.put("entries", L.dumpRecent(100));
+            return respond(out.toString());
         }
         if (uri != null && uri.endsWith("/health")) {
             return respond("{\"code\":1,\"data\":\"ok\"}");
@@ -336,6 +433,42 @@ public class LocalHttpd extends NanoHTTPD {
         } catch (Throwable t) {
             L.e("body read failed: " + t);
             return new byte[0];
+        }
+    }
+
+    private static int parseLevel(String s) {
+        if (s == null) return L.TRACE;
+        String u = s.trim().toUpperCase(java.util.Locale.US);
+        if ("TRACE".equals(u)) return L.TRACE;
+        if ("DEBUG".equals(u)) return L.DEBUG;
+        if ("INFO".equals(u)) return L.INFO;
+        if ("WARN".equals(u) || "WARNING".equals(u)) return L.WARN;
+        if ("ERROR".equals(u)) return L.ERROR;
+        if ("FATAL".equals(u)) return L.FATAL;
+        if ("GAME".equals(u)) return L.GAME;
+        try { return Integer.parseInt(u); } catch (Throwable ignored) { return L.INFO; }
+    }
+
+    private static File logDirOrFiles() {
+        File d = L.getLogDir();
+        if (d != null) return d.getParentFile();
+        return null;
+    }
+
+    private static String readTailFile(File base, String rel, int max) {
+        try {
+            File f = (base == null) ? new File(rel) : new File(base, rel);
+            if (!f.exists()) return "";
+            long len = f.length();
+            long start = Math.max(0, len - max);
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+            raf.seek(start);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.readFully(buf);
+            raf.close();
+            return new String(buf, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "read failed: " + t;
         }
     }
 

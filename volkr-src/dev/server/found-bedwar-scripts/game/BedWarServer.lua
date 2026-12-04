@@ -82,33 +82,45 @@ require "common.manager.GameInfoManager"
 
 require "common.data.GameLicense"
 
-PlayerListener:init()
-BlockListener:init()
-LogicListener:init()
-DBDataListener:init()
-CustomListener:init()
-LotteryListener:init()
-PlayerAIListener:init()
-MessageListener:init()
-HostApi.setNeedFoodStats(false)
-HostApi.setFoodHeal(false)
-HostApi.setSneakShowName(true)
-BaseMain:setGameType(GameType)
-LogUtil.setDebug(false)
-GameInfoManager.Instance()
+local function SLOG(msg, level)
+    if HostApi and HostApi.log then pcall(HostApi.log, tostring(msg), level or 0) end
+end
+local function safeInit(name, fn)
+    local ok, err = pcall(fn)
+    if not ok then SLOG("BedWarServer: " .. name .. " init failed: " .. tostring(err), 2) end
+    return ok
+end
+safeInit("PlayerListener", function() PlayerListener:init() end)
+safeInit("BlockListener", function() BlockListener:init() end)
+safeInit("LogicListener", function() LogicListener:init() end)
+safeInit("DBDataListener", function() DBDataListener:init() end)
+safeInit("CustomListener", function() CustomListener:init() end)
+safeInit("LotteryListener", function() LotteryListener:init() end)
+safeInit("PlayerAIListener", function() PlayerAIListener:init() end)
+safeInit("MessageListener", function() MessageListener:init() end)
+pcall(function() HostApi.setNeedFoodStats(false) end)
+pcall(function() HostApi.setFoodHeal(false) end)
+pcall(function() HostApi.setSneakShowName(true) end)
+pcall(function() BaseMain:setGameType(GameType) end)
+pcall(function() LogUtil.setDebug(true) end)
+pcall(function() GameInfoManager.Instance() end)
+SLOG("BedWarServer: module-level init complete", 0)
 
 BedWarServer = {}
 
 function BedWarServer.onGameInit(config)
-    GameConfig:init(config)
-    BaseGameConfig:init()
-    GameConfig:initConfig()
-    GameServer:setInitPos(GameConfig.waitPos)
-    EngineWorld:stopWorldTime(GameConfig.worldTime)
-    WalletUtils:addCoinMappings(MoneyConfig.coinMapping)
-    GameCommandShop:init()
-    GameMatch:init()
-    PlayerManager:setMaxPlayer(20)---防止base层逻辑,发GameStart导致不分配人
-    TreasureChallenge:init()
-    DBManager:setGameType("g1008")
+    local function step(name, fn) local ok, err = pcall(fn); if not ok then SLOG("onGameInit " .. name .. " failed: " .. tostring(err), 2) end end
+    SLOG("BedWarServer.onGameInit start", 0)
+    step("GameConfig:init", function() GameConfig:init(config) end)
+    step("BaseGameConfig:init", function() BaseGameConfig:init() end)
+    step("GameConfig:initConfig", function() GameConfig:initConfig() end)
+    step("setInitPos", function() GameServer:setInitPos(GameConfig.waitPos) end)
+    step("stopWorldTime", function() EngineWorld:stopWorldTime(GameConfig.worldTime) end)
+    step("addCoinMappings", function() WalletUtils:addCoinMappings(MoneyConfig.coinMapping) end)
+    step("GameCommandShop:init", function() GameCommandShop:init() end)
+    step("GameMatch:init", function() GameMatch:init() end)
+    step("setMaxPlayer", function() PlayerManager:setMaxPlayer(20) end)
+    step("TreasureChallenge:init", function() TreasureChallenge:init() end)
+    step("DBManager:setGameType", function() DBManager:setGameType("g1008") end)
+    SLOG("BedWarServer.onGameInit done", 0)
 end

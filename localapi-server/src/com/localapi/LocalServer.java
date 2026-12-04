@@ -41,6 +41,7 @@ public final class LocalServer {
         File filesDir = app.getFilesDir();
         File externalFilesDir = app.getExternalFilesDir(null);
         L.configure(externalFilesDir != null ? externalFilesDir : filesDir);
+        L.installCrashHandler();
         L.i("diagnostics: device=" + android.os.Build.MANUFACTURER + " "
                 + android.os.Build.MODEL + " sdk=" + android.os.Build.VERSION.SDK_INT
                 + " filesDir=" + filesDir.getAbsolutePath()

@@ -193,8 +193,27 @@ public final class GameServerManager {
                 }, "LocalApiGsPump");
                 pump.setDaemon(true);
                 pump.start();
+                // Process lifecycle monitor: capture exit code + tail for diagnostics.
+                final Process proc = sProcess;
+                Thread mon = new Thread(() -> {
+                    try {
+                        int code = proc.waitFor();
+                        L.gs("gs: process exited code=" + code
+                                + " (pid=" + pid() + ")");
+                        L.counterInc("gs.exits");
+                        if (code != 0) {
+                            L.e("gs", "gs: abnormal exit code=" + code);
+                        }
+                    } catch (Throwable t) {
+                        L.e("gs", "gs: process monitor failed: " + t);
+                    }
+                }, "LocalApiGsMonitor");
+                mon.setDaemon(true);
+                mon.start();
                 L.i("gs: launched pid=" + pid() + " logdir=" + sLogDir
-                        + " port=" + GAME_PORT);
+                        + " port=" + GAME_PORT + " cmd=" + safeCmd(cmd)
+                        + " cwd=" + (sBundleDir == null ? "?" : sBundleDir.getAbsolutePath()));
+                L.counterInc("gs.launches");
             } catch (Throwable t) {
                 L.e("gs: start failed: " + t);
             }
@@ -607,6 +626,19 @@ public final class GameServerManager {
             out.write(s.getBytes("UTF-8"));
             out.close();
         } catch (Exception ignored) {}
+    }
+
+    private static String safeCmd(java.util.List<String> cmd) {
+        if (cmd == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < cmd.size(); i++) {
+            if (i > 0) sb.append(" ");
+            String c = cmd.get(i);
+            if (c == null) continue;
+            if (c.length() > 80) c = c.substring(0, 80) + "...(" + (cmd.get(i).length()) + "b)";
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     private static long pid() {

@@ -115,6 +115,8 @@ public final class MonitorServer {
                 byte[] data = new byte[Math.max(0, payload)];
                 in.readFully(data);
                 String json = payload > 0 ? new String(data, "UTF-8") : "";
+                L.d("monitor", "frame in type=" + type + " len=" + len
+                        + " payload=" + payload + " hex=" + hexPrefix(data, 48));
                 onGameFrame(type, json);
             }
         } catch (Throwable t) {
@@ -144,6 +146,18 @@ public final class MonitorServer {
         }
     }
 
+    private static String hexPrefix(byte[] data, int max) {
+        if (data == null || data.length == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        int n = Math.min(data.length, max);
+        for (int i = 0; i < n; i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(String.format("%02x", data[i] & 0xff));
+        }
+        if (data.length > n) sb.append(" ...");
+        return sb.toString();
+    }
+
     private static String abbreviate(String s) {
         if (s == null) return "";
         return s.length() <= 300 ? s : s.substring(0, 300) + "...";
@@ -163,6 +177,8 @@ public final class MonitorServer {
                 out.write(payload);
                 out.flush();
             }
+            L.d("monitor", "frame out type=" + type + " payload=" + payload.length
+                    + " hex=" + hexPrefix(payload, 48));
         } catch (Throwable t) {
             L.e("monitor send type " + type + " failed: " + t);
         }
