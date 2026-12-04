@@ -64,6 +64,9 @@ public final class GameServerManager {
     private static File sBundleDir;
     private static File sLogDir;
     private static boolean sAttempted;
+    private static volatile Context sContext;
+    private static volatile boolean sDynarecEnabled = true;
+    private static volatile long sLaunchTimeMs;
 
     private GameServerManager() {}
 
@@ -126,6 +129,7 @@ public final class GameServerManager {
 
     /** Launch the GameServer if the bundle + binary are ready. */
     public static void startIfPossible(Context context) {
+        if (context != null) sContext = context;
         synchronized (LOCK) {
             try {
                 if (isAlive()) return;
@@ -199,17 +203,24 @@ public final class GameServerManager {
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
                 pb.environment().put("BOX64_LOG", "1");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
-                // Dynarec on Android can mis-translate certain instructions and
-                // segfault early (SIGSEGV right after lib load). The combination
-                // below (SAFEFLAGS=2 + BIGBLOCK=0 + CALLRET=0, cache off) is the
-                // common box64rc recipe for apps that crash right after lib load;
-                // SHOWSEGV keeps a register dump on failure for diagnosis.
-                pb.environment().put("BOX64_DYNAREC_SAFEFLAGS", "2");
-                pb.environment().put("BOX64_DYNAREC_BIGBLOCK", "0");
-                pb.environment().put("BOX64_DYNAREC_CALLRET", "0");
-                pb.environment().put("BOX64_DYNACACHE", "0");
-                pb.environment().put("BOX64_DYNAREC_STRONGMEM", "1");
-                pb.environment().put("BOX64_SHOWSEGV", "1");
+                if (sDynarecEnabled) {
+                    // Dynarec on Android can mis-translate certain instructions and
+                    // segfault early (SIGSEGV right after lib load). The combination
+                    // below is the common box64rc recipe for apps that crash right
+                    // after lib load; SHOWSEGV keeps a register dump on failure.
+                    pb.environment().put("BOX64_DYNAREC_SAFEFLAGS", "2");
+                    pb.environment().put("BOX64_DYNAREC_BIGBLOCK", "0");
+                    pb.environment().put("BOX64_DYNAREC_CALLRET", "0");
+                    pb.environment().put("BOX64_DYNACACHE", "0");
+                    pb.environment().put("BOX64_DYNAREC_STRONGMEM", "1");
+                    pb.environment().put("BOX64_SHOWSEGV", "1");
+                } else {
+                    // Fallback: interpreter mode (slower but stable) after an
+                    // early dynarec crash.
+                    pb.environment().put("BOX64_DYNAREC", "0");
+                    pb.environment().put("BOX64_SHOWSEGV", "1");
+                }
+                sLaunchTimeMs = System.currentTimeMillis();
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {
@@ -234,6 +245,25 @@ public final class GameServerManager {
                         L.counterInc("gs.exits");
                         if (code != 0) {
                             L.e("gs", "gs: abnormal exit code=" + code);
+                        }
+                        // If a dynarec build crashes very early, fall back to
+                        // interpreter mode once for stability.
+                        if (code != 0 && sDynarecEnabled
+                                && (System.currentTimeMillis() - sLaunchTimeMs) < 20000L) {
+                            L.e("gs", "gs: early crash under dynarec (code=" + code
+                                    + ") — retrying with BOX64_DYNAREC=0");
+                            sDynarecEnabled = false;
+                            Context ctx = sContext;
+                            if (ctx != null) {
+                                new Thread(() -> {
+                                    try {
+                                        Thread.sleep(2000L);
+                                        startIfPossible(ctx);
+                                    } catch (Throwable t) {
+                                        L.e("gs", "gs: dynarec fallback launch failed: " + t);
+                                    }
+                                }, "LocalApiGsRetry").start();
+                            }
                         }
                     } catch (Throwable t) {
                         L.e("gs", "gs: process monitor failed: " + t);
