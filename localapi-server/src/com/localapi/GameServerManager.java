@@ -65,7 +65,13 @@ public final class GameServerManager {
     private static File sLogDir;
     private static boolean sAttempted;
     private static volatile Context sContext;
-    private static volatile boolean sDynarecEnabled = true;
+    // Dynarec (BOX64_DYNAREC=1) was observed to SIGSEGV (exit 139) early in
+    // the emulated GameServer, with SHOWSEGV pointing at libstdc++/eh_pool
+    // (glibcxx exception handling). A successful interpreter-mode
+    // (BOX64_DYNAREC=0) run of the same bundle proves the binary and bundle
+    // are sound, so the crash is translation-related, not a runtime/bundle
+    // issue. Run in interpreter mode only — it is slower but stable, and
+    // avoids the 20 s crash-and-retry delay.
     private static volatile long sLaunchTimeMs;
 
     private GameServerManager() {}
@@ -203,23 +209,11 @@ public final class GameServerManager {
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
                 pb.environment().put("BOX64_LOG", "1");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
-                if (sDynarecEnabled) {
-                    // Dynarec on Android can mis-translate certain instructions and
-                    // segfault early (SIGSEGV right after lib load). The combination
-                    // below is the common box64rc recipe for apps that crash right
-                    // after lib load; SHOWSEGV keeps a register dump on failure.
-                    pb.environment().put("BOX64_DYNAREC_SAFEFLAGS", "2");
-                    pb.environment().put("BOX64_DYNAREC_BIGBLOCK", "0");
-                    pb.environment().put("BOX64_DYNAREC_CALLRET", "0");
-                    pb.environment().put("BOX64_DYNACACHE", "0");
-                    pb.environment().put("BOX64_DYNAREC_STRONGMEM", "1");
-                    pb.environment().put("BOX64_SHOWSEGV", "1");
-                } else {
-                    // Fallback: interpreter mode (slower but stable) after an
-                    // early dynarec crash.
-                    pb.environment().put("BOX64_DYNAREC", "0");
-                    pb.environment().put("BOX64_SHOWSEGV", "1");
-                }
+                // Interpreter mode only: dynarec mis-translates the emulated
+                // GameServer's C++ exception handling (see SHOWSEGV dump). The
+                // bundle is verified sound by a successful interpreter run.
+                pb.environment().put("BOX64_DYNAREC", "0");
+                pb.environment().put("BOX64_SHOWSEGV", "1");
                 sLaunchTimeMs = System.currentTimeMillis();
                 sProcess = pb.start();
                 final Process p = sProcess;
@@ -246,25 +240,8 @@ public final class GameServerManager {
                         if (code != 0) {
                             L.e("gs", "gs: abnormal exit code=" + code);
                         }
-                        // If a dynarec build crashes very early, fall back to
-                        // interpreter mode once for stability.
-                        if (code != 0 && sDynarecEnabled
-                                && (System.currentTimeMillis() - sLaunchTimeMs) < 20000L) {
-                            L.e("gs", "gs: early crash under dynarec (code=" + code
-                                    + ") — retrying with BOX64_DYNAREC=0");
-                            sDynarecEnabled = false;
-                            Context ctx = sContext;
-                            if (ctx != null) {
-                                new Thread(() -> {
-                                    try {
-                                        Thread.sleep(2000L);
-                                        startIfPossible(ctx);
-                                    } catch (Throwable t) {
-                                        L.e("gs", "gs: dynarec fallback launch failed: " + t);
-                                    }
-                                }, "LocalApiGsRetry").start();
-                            }
-                        }
+                        // Interpreter mode is the only mode now; no dynarec
+                        // crash-and-retry fallback is needed.
                     } catch (Throwable t) {
                         L.e("gs", "gs: process monitor failed: " + t);
                     }
