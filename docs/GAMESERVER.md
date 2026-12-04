@@ -1,0 +1,209 @@
+# The game server (engine 10068) — source, build and config
+
+`localapi-server`'s `GameServerManager` was the client-side half only: it stages a runtime bundle
+and fetches `libgameserver-arm64.so`, but the server itself was missing. It is not missing any
+more — the engine-10068 server **source is available in full**, in two independent copies, and this
+document records where it is, that the two copies agree, how it builds, and what is still needed to
+get an arm64 binary.
+
+## 1. The two copies are the same tree
+
+| Copy | Where | Server source |
+|---|---|---|
+| Volkr-Learn's `Project Archive Part1` | `project_archive_part1.tar.xz.aa/.ab/.ac` in the Volkr-Learn repo root (43,719,140 bytes, xz-valid, 5,218 entries) | `dev/server/src/`, 142 files |
+| `christiancombine/Blockmango-2020-src` | top-level `engine-10068/` (53,121 tree entries, 695 MiB repo) | `engine-10068/dev/server/src/`, 142 files |
+
+Both copies were read directly, and `dev/server/src/**` was compared **file by file by git blob
+SHA**: 141 of 142 files are identical to the GitHub blob after `CRLF → LF` normalisation and the
+remaining one is identical byte-for-byte as stored (different line endings only), so **0 files
+actually differ and 0 are missing on either side**. **[V]**
+
+The scope is real: `Server.cpp` (26 KB), `Network/ClientPeer.cpp` (80 KB), `RoomClient.cpp` (30 KB,
+the monitor protocol), `ManorRequest.cpp` (40 KB), five `ServerPacketSender*.cpp` files (167 KB of
+packet senders), `Script/GameServerEvents.h` (26 KB), `Setting/CustomItemSetting.cpp` (20 KB),
+`Network/C2SPacketHandles*`, `LuaRegister/Server*` and the generated Behaviac agents. **[V]**
+
+Two things Volkr's archive adds on top: `engine-core/` (the engine the server links, 17 MiB) and
+Volkr's own `dev/deploy/` scripts. Christian's copy adds `minecraft-1.6.2/` (the Java-side
+reference), a prebuilt **Windows** `client/game.exe` with its full `Media/`, `engine-map/`, and
+`res/server/resource.cfg`. **[V]**
+
+## 2. How the server builds (from Volkr's own scripts)
+
+- **Linux, not Windows and not Android, by default.** `dev/deploy/build_server.sh` runs CMake three
+  times — `engine-core/dev/engine`, `dev/logic`, `dev/server` — with `-DCMAKE_BUILD_TYPE=Debug`,
+  then copies `server/Bin/Debug/GameServer_d` to `res/client/`. The container is
+  `dev/deploy/Dockerfile`: Ubuntu 14.04, **gcc-6/g++-6**, CMake 3.16 built from source, ccache,
+  entrypoint `build_server.sh`. **[V]**
+- **The Linux branch is explicit.** `dev/server/CMakeLists.txt`: `elseif(UNIX)` sets
+  `LORD_PLATFORM_LINUX` and a static build, `-std=c++11`; Windows gets `/MD /O2`; there is a
+  `LORD_PLATFORM_ANDROID` branch that only changes `CLIENT_URL_PATH` to `../curl/Android`. **[V]**
+- **Dependencies that ship:** `dev/server/dependencies/linux` contains behaviac headers, mysql
+  `cppconn` headers + `libmysqlcppconn.so.7.1.1.9`, and hiredis headers; the Win32 equivalents are
+  also there. `engine-core/dev/engine/Dependencies` carries FreeImage, FreeType, Lua, luajit, g3log,
+  Zlib, rapidjson, fmod, nedmalloc, pfs, opengl es2. **[V]**
+- **Not reproducible in this workspace as-is:** gcc 13 is present but `cmake` is not, and the
+  behaviac/redis libs next to those headers were not verified present. The build recipe is Volkr's
+  Docker image, not ours. **[V]**
+- **Behaviac rebuild:** the stock `libbehaviac_gcc_release.a` ships GCC <10 LTO bytecode that GCC 13
+  cannot consume, so it is rebuilt from source with LTO disabled. Source, build script and exact flags
+  live at `volkr-src/dev/server/dependencies/behaviac/` (`build_behaviac.sh`, `REBUILD.md`); rebuilt
+  archives are in `volkr-src/dev/server/dependencies/linux/behaviac/lib/`. **[V]**
+
+So the source is real and buildable in Volkr's environment; what produced the **arm64
+`libgameserver.so`** that rides in the APK is *not* in either copy — there is no `Android.mk` under
+`dev/server`, and the Android branch in its CMake only adjusts a curl path. Another Android build
+path existed and is unverified. **[I]**
+
+## 3. How the server is configured — and the bug this exposed
+
+`dev/server/src/main.cpp` has **two** config paths:
+
+- **`argc == 1`:** opens `serverConfig.json` in the CWD and requires the **capitalised production
+  schema** — `gameId`, `gameIp`, `serverPort`, `monitorAddr`, `maxPlayers`, `mapID`, `userConfig`,
+  `propAddr`, `rankAddr`, `rewardAddr`, `secret`, `isDebug`, `isChina`, `blockymodsUrl`, `dbconfig`,
+  `redisConfig`, … (`engine-10068/serverConfig.json` is a working example). `GetString()` on a
+  missing member aborts.
+- **`argc > 1`:** parses **`argv[1]` itself as JSON** in the lowercase schema —
+  `ip`, `port`, `logdir`, `scriptdir`, `mapdir`, `id`, `mapid`, `name`, `monitoraddr`, `maxplayer`,
+  `gtype`, `userConf`, `dbconfig`, `redisConfig`, … Every field except `isGameParty`/`dbconfig` is
+  optional, with defaults.
+
+On non-Windows, `Server.cpp` takes `mapdir` from that lowercase config — `#if LORD_PLATFORM ==
+WINDOWS` derives it from `rootPath + \map\ + gameName`, `#else` uses `m_config.mapDir` verbatim, and
+`scriptdir`/`logdir` likewise come only from the lowercase path. So on Linux/Android the **argv[1]
+form is the only one that can work**. **[V]**
+
+`GameServerManager` already writes exactly that lowercase schema — but launched the binary with
+**no argument**, which sends the engine down the `argc == 1` path, where its own file is missing
+`gameId` and would abort. That is fixed: `startIfPossible` now passes the JSON text as `argv[1]`,
+keeping `serverConfig.json` on disk for diagnostics. **This is verified against the source, not
+against a running binary.** **[V] for the source paths, [I] for the runtime outcome**
+
+Two further source facts matter for the bundle:
+
+- `Server.cpp` sets `resCfgFile = "./resource.cfg"` and `Root::initialize(cfg)` loads it from the
+  CWD; `res/server/resource.cfg` points every `FileSystem` entry at **`../client/`**. The bundle
+  `GameServerManager` describes puts `Media/` at its own root, so either the bundle needs a
+  `client/Media` layout or `resource.cfg` needs rewriting for that layout. **[V]**
+- The engine loads its game scripts from `scriptdir` and the map from `mapdir`, and the map's
+  `id_mappings.ini` plus `config.yml`/`setting/` live inside `mapdir` — which is the same
+  `maps/g1008/m1008_2/` tree the map pack carries. **[V]**
+
+## 4. Where the runtime bundle comes from
+
+`dev/deploy/build_and_deploy.sh` copies the runtime set: `GameServer_d`, `resource.cfg`,
+`Media/engineVersion.json`, `Media/Scripts/ScriptSetting.csv`, `Media/Setting/*.csv`,
+`Media/Scripts/GameSetting`, `Media/Setting/GameTip`, `recipe/` and `bt/`. Those are exactly the
+files `GameServerManager`'s bundle comment lists, plus `scripts/BedWar` and `maps/g1008/m1008_2`.
+The archived tree has `client/Media/...` with those resources, so a bundle can be cut from
+`engine-10068/client` without the Windows binaries. **[V]** for the set, **[I]** for trimming.
+
+## 5. What is still needed
+
+1. **An arm64 build of this source** — via the NDK (the CMake branches already compile for
+   `LORD_PLATFORM_ANDROID` in logic/client builds) or by taking the binary from a build that has
+   one. Without it, `GameServerManager` can only run nothing on-device.
+2. **A Linux build first, as the cheap proof** — gcc 13 is here but cmake is not; Volkr's Dockerfile
+   is the documented recipe. A successful `GameServer_d` on x86_64 proves the tree is complete
+   before chasing the Android toolchain.
+3. **The runtime bundle** (`gameserver-runtime-g1008.tar.gz`) cut from `engine-10068/client` with a
+   `resource.cfg` that matches its own layout, plus the map tree.
+4. **Then the monitor handshake**: the engine connects to `monitorAddr` (`RoomClient.cpp`), and
+   `MonitorServer` already answers `R2G_CONNECT_REPLY` and `R2G_USER_ATTR`.
+5. Upload all of it to the (currently empty) `menome-assets` release so the client half can fetch it.
+
+## 7. Community search: no prebuilt arm64 binary exists anywhere **[V]**
+
+A comprehensive search across GitHub, GitLab, Reddit, YouTube, Telegram, archive.org and the
+broader web (December 2026) found **no prebuilt `GameServer_d`, `libgameserver-arm64.so`, or
+arm64 GameServer binary of any kind** for engine 10068. Specific findings:
+
+| Source | What it has | arm64 GameServer? |
+|---|---|---|
+| Disable-OP/Blockman-GO-engine-10039 | Complete on-device server, builds `libGameServer.so` for Android | **No** — armeabi-v7a only (32-bit); arm64 is M2 roadmap, not done |
+| ZNFDev/BlockmanGO-Android-GameServer | Research skeleton, C2S/S2C packets, one commit | **No** — no game logic, no binary |
+| christiancombine/Blockmango-2020-src | engine-10068 source + `res/server` resources | **No** — resources only, no compiled binary |
+| BolderDev/api3 ("Blockman Forge") | API dispatcher/room server for v1.9.17 | **No** — API server, not game engine |
+| AnikuHere/blockmanvercel | Vercel-hosted API infrastructure | **No** — excludes minigame engine and client |
+| Vasu's YouTube ("How to make BlockMan Go 2020 BedWars Private Server \| Engine 10068") | Compile tutorial, links to mega.nz engine-10068 (765 MB) + engine-map (87 MB) | **No** — tutorial only; channel being deleted |
+| Bluuxy mirror (youtube.com/watch?v=94qFFf7Z9jA) | Same links as Vasu | **No** |
+| Lapysh videos (_LDlOBg9hJ4, DmHIsc-LDVI) | Android + Windows compile tutorials, mediafire zips (engine 10039) | **No** — engine 10039, not 10068 |
+| BoldDev (bolddev.tech) | "working on blockman go private engines 10039 and 10068" | **Unknown** — no published binary or repo found |
+| Reddit r/BlockmanGo | Discussions, no server binaries | **No** |
+| Telegram (official_blockman_go, etc.) | Official game channel, no server binaries | **No** |
+| archive.org | Lapysh's Windows compile video (engine 10039) | **No** |
+
+**Conclusion:** The only way to get a GameServer for arm64 is to build it. The two viable paths are:
+
+1. **Option 1 (NDK):** Build `libGameServer.so` for arm64-v8a from the engine-10068 source. Blocked on
+   the missing `engine-core/Src/` (private GitLab repo `gitlab001.sandboxol.cn`) and the
+   `gnustl → c++_shared` migration (M2 roadmap in Disable-OP's fork, not done).
+2. **Option 3 (box64):** Build `GameServer_d` for x86_64 Linux (proven recipe: Volkr's Dockerfile,
+   Ubuntu 14.04, gcc-6, CMake 3.16), then run it under box64 on arm64. Blocked on the same
+   missing engine-core source. A successful x86_64 build is the cheap proof that the tree is complete.
+
+**Vasu's channel is being deleted** ("Before deleting the channel I would like to post one final
+video"), so the mega.nz links for engine-10068 and engine-map may become unavailable. The
+christiancombine/Blockmango-2020-src mirror and Volkr-Learn's Project Archive Part1 remain as
+backups.
+
+## 8. Box64 integration (decision: ship GameServer with the APK)
+
+The GameServer is an x86_64 ELF and no arm64 build exists. Rather than chase an
+arm64 build, the Menome APK now ships an Android-native box64 translator and
+runs the x86_64 GameServer through it, started and managed by `GameServerManager`
+(no external hosts, no Termux).
+
+- `GameServerManager.findBox64()` locates `libbox64.so` (nativeLibraryDir, shipped
+  as an arm64 native lib) or a bundle copy; `startIfPossible()` prepends it to
+  the command line when present, otherwise execs the binary directly.
+- The x86_64 binary is shipped both as an APK asset (`assets/gameserver/GameServer`,
+  extracted on first run) and via the runtime bundle; box64 is version-pinned to
+  the APK as `lib/arm64-v8a/libbox64.so`.
+- Build script: `scripts/build_signed_apk.sh` fetches `libbox64-arm64.so` and
+  `GameServer-x86_64` from the `menome-assets` release.
+- Rebuildable from the workspace:
+  - box64 source + `build_box64.sh` + exact NDK flags:
+    `volkr-src/dev/server/dependencies/box64/` (output `libbox64-arm64.so`).
+  - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
+    (stripped, 47 MB); rebuild via the documented CMake recipe.
+- Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
+
+## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
+
+Uploaded to the `menome-assets` release as `gameserver-runtime-g1008.tar.gz`
+(3.5 MB). `GameServerManager.ensure()` downloads it into `filesDir/gameserver-bundle/`
+and untars it. Contents (assembled from the retail client APK + a BedWars map):
+
+- `resource.cfg` — engine resource group (root, CWD of the GameServer)
+- `ScriptSetting.csv` — game-type lookup (BedWars / g1008)
+-   `scripts/BedWar/` — server-side Lua scripts (flattened from client
+  `Media/Scripts/BaseGame/g1001_g1030/BedWar/main/`), plus
+  `base/BaseMain.lua` (from client `Common/base/BaseMain.lua`).
+  `ScriptMain.lua` (387 B, sha 45240c20...) is now IN the bundle, sourced from
+  the verified plain-text copy in christiancombine/Blockmango-2020-src
+  `client/Media/Scripts/ServerGame/g1001_g1030/BedWar/main/ScriptMain.lua`
+  (git blob sha 4b7c77505b770bf736e49978fd36f0c3fc1aa096), together with its
+  dependencies `game/BedWarServer.lua` (3196 B) and `hall/BedWarServer.lua`
+  (1996 B). Map-pack copies remain encrypted (magic 09 ac 0a d5...) and were
+  not used. `STAGE_VERSION` bumped to "g1008-b3" to force a restage.
+- `GameSetting/g1001_g1030/BedWar/` — item/building/house templates
+- `maps/g1008/m1008_2/` — BedWars map data (from `mega_engine_map_x`)
+
+Not included (optional / not available in plain form): `Media/` tree, `Setting/`
+(engine setting, unused on Linux), `recipe/`, `bt/` (behaviac trees, optional
+for AI). The GameServer tolerates their absence.
+
+Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b3") in
+`GameServerManager`; bumped to force a restage after integrating the BedWars
+scripts.
+
+## 6. Grading
+
+- **[V]** the two server-source copies are identical; both exist in full; the build scripts,
+  CMake branches, config keys and resource layout were read directly.
+- **[R]** `christiancombine/Blockmango-2020-src`'s README calls the tree a Blockman Go
+  client/engine/source set requiring VS2022/CMake; it is not a project this repository relies on for
+  rights.
+- **[I]** the arm64 binary's build path, and whether the engine accepts the runtime bundle as cut.

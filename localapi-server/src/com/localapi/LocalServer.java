@@ -1,0 +1,263 @@
+package com.localapi;
+
+import android.content.Context;
+import java.io.File;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+
+/**
+ * Entry point for the embedded loopback API server.
+ * Called once from App.onCreate (smali hook) before any activity can fire a request.
+ * The server binds 127.0.0.1:18080 only — no traffic ever leaves the device.
+ * Every failure is swallowed and logged: the game must boot even if the server fails.
+ *
+ * Boot resilience (v0.5.9, evidence: v0.5.8 redroid diagnostics): a second
+ * app process booted while the first was alive, failed 5 binds (EADDRINUSE)
+ * and gave up forever. Loopback traffic was still served by the first
+ * process — but had it died later, the second would have had NO server and
+ * every API call would black-hole. Fix: a persistent daemon watchdog that
+ * runs for the process's whole life and keeps the state machine healthy:
+ *   UP        — this process serves the port (quiet)
+ *   EXTERNAL  — a genuine LocalAPI holder answers HTTP — stand by
+ *   NO SERVER — nothing answers: full takeover boot
+ * State is JSON on disk in the shared app files dir, so a takeover serves
+ * the exact same state — accounts, wallets, tokens all survive the handover.
+ */
+public final class LocalServer {
+
+    public static final int PORT = 18080;
+    private static volatile LocalHttpd httpd;
+    /** Test hook: the host rig disables the watchdog to keep tests deterministic. */
+    static volatile boolean watchdogEnabled = true;
+    /** One watchdog per process, no matter how often start() is called. */
+    private static volatile boolean watchdogRunning = false;
+    /** Watchdog retry cadence (ms). */
+    static final long WATCHDOG_INTERVAL_MS = 5000L;
+
+    private LocalServer() {}
+
+    public static void startIfNeeded(Context context) {
+        Context app = context.getApplicationContext();
+        File filesDir = app.getFilesDir();
+        File externalFilesDir = app.getExternalFilesDir(null);
+        L.configure(externalFilesDir != null ? externalFilesDir : filesDir);
+        L.i("diagnostics: device=" + android.os.Build.MANUFACTURER + " "
+                + android.os.Build.MODEL + " sdk=" + android.os.Build.VERSION.SDK_INT
+                + " filesDir=" + filesDir.getAbsolutePath()
+                + " externalFilesDir=" + (externalFilesDir == null ? "null"
+                        : externalFilesDir.getAbsolutePath()));
+        // Seed assets ship inside the APK (tiny data, NOT the streamed icon
+        // bytes): the real skin catalog capture + the client's own game
+        // ScriptSetting. They are copied into the files dir once so the
+        // Context-free boot core (and the host rig) can read them.
+        copySeedAsset(app, "localapi/skins.json",
+                new File(new File(filesDir, "localapi"), "skins_seed.json"));
+        copySeedAsset(app, "localapi/ScriptSetting.csv",
+                new File(new File(filesDir, "localapi"), "games_seed.csv"));
+        start(filesDir, PORT);
+        // Gameplay server (engine 10068) — stage the runtime bundle, bring up
+        // the room-monitor stand-in, then launch the binary. All best-effort:
+        // failures only mean "no real match this boot", the API phase is
+        // independent. Device-only: the host test rig never reaches this.
+        Thread gs = new Thread(() -> {
+            try {
+                GameServerManager.ensure(app);
+                GameServerManager.startIfPossible(app);
+            } catch (Throwable t) {
+                L.e("gameserver boot failed: " + t);
+            }
+        }, "LocalApiGsBoot");
+        gs.setDaemon(true);
+        gs.start();
+    }
+
+    /**
+     * Copy one APK asset into the files dir (refresh when the asset size
+     * changes — i.e. when a newer APK ships a newer seed). Best effort:
+     * a missing asset only means the catalogs stay on their fallback paths.
+     */
+    private static void copySeedAsset(Context app, String asset, File dst) {
+        try {
+            java.io.InputStream in = app.getAssets().open(asset);
+            long expect = in.available();
+            if (dst.exists() && dst.length() == expect) {
+                in.close();
+                return;
+            }
+            // The localapi/ dir may not exist on the VERY first boot (the
+            // StateStore creates it later): wip-64 evidence — the seed copy
+            // ENOENT'd, the first boot served the legacy catalog, and only
+            // the SECOND boot could have healed it.
+            //noinspection ResultOfMethodCallIgnored
+            dst.getParentFile().mkdirs();
+            File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.close();
+            in.close();
+            if (!tmp.renameTo(dst)) {
+                java.io.FileOutputStream out2 = new java.io.FileOutputStream(dst);
+                java.io.FileInputStream in2 = new java.io.FileInputStream(tmp);
+                byte[] buf2 = new byte[65536];
+                int n2;
+                while ((n2 = in2.read(buf2)) > 0) out2.write(buf2, 0, n2);
+                in2.close();
+                out2.close();
+                tmp.delete();
+            }
+            L.i("seed asset copied: " + asset + " -> " + dst.getName()
+                    + " (" + dst.length() + " bytes)");
+        } catch (Throwable t) {
+            L.e("seed asset " + asset + " unavailable: " + t);
+        }
+    }
+
+    /**
+     * Shared boot core (Context-free so the host JVM rig can drive it).
+     * Fast path: a synchronous bind for the common cold-start case (skipped
+     * entirely when a genuine holder already answers — secondary app
+     * processes start instantly instead of failing 5 binds). The persistent
+     * watchdog takes over from there.
+     */
+    static void start(final File filesDir, final int port) {
+        if (probeServing(port)) {
+            L.i("boot: another LocalAPI instance already serving 127.0.0.1:" + port);
+            startWatchdog(filesDir, port);
+            return;
+        }
+        for (int attempt = 0; attempt < 5 && !isUp(); attempt++) {
+            bootOnce(filesDir, port, attempt > 0 ? " (retry " + attempt + ")" : "");
+            if (isUp()) {
+                break;
+            }
+            // Evidence (run 37569020063, pid 12672): a sibling process that
+            // wins the bind race left the loser burning 5 x 1s binds ON THE
+            // MAIN THREAD (App.onCreate) before its watchdog found the
+            // holder ~5s later. A lost bind with a genuine LocalAPI holder
+            // already answering is not an error: stand down immediately —
+            // the sibling serves, the watchdog supervises from here.
+            if (probeServing(port)) {
+                L.i("boot: bind lost but a sibling LocalAPI holder answers"
+                        + " — standing by (watchdog supervises)");
+                break;
+            }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        startWatchdog(filesDir, port);
+    }
+
+    private static void startWatchdog(final File filesDir, final int port) {
+        if (!watchdogEnabled || watchdogRunning) {
+            return;
+        }
+        watchdogRunning = true;
+        Thread wd = new Thread(new Runnable() {
+            @Override public void run() {
+                // Persistent self-healing loop (never exits while enabled).
+                // Covers the v0.5.8 evidence (lost bind race) AND the rarer
+                // in-process server death while the app process stays alive.
+                final int UP = 0, EXTERNAL = 1, NOSERVER = 2;
+                int state = -1;
+                while (watchdogEnabled && !Thread.currentThread().isInterrupted()) {
+                    int s;
+                    if (isUp()) {
+                        s = UP;
+                    } else if (probeServing(port)) {
+                        s = EXTERNAL;
+                    } else {
+                        s = NOSERVER;
+                    }
+                    if (s != state) {
+                        if (s == EXTERNAL) {
+                            L.i("watchdog: another LocalAPI instance is serving 127.0.0.1:"
+                                    + port + " — standing by");
+                        } else if (s == NOSERVER) {
+                            L.i("watchdog: no server answering on 127.0.0.1:" + port
+                                    + " — booting");
+                        }
+                        state = s;
+                    }
+                    if (s == NOSERVER) {
+                        bootOnce(filesDir, port, " (watchdog)");
+                    }
+                    try {
+                        Thread.sleep(WATCHDOG_INTERVAL_MS);
+                    } catch (InterruptedException ie) {
+                        return;
+                    }
+                }
+            }
+        }, "LocalApiWatchdog");
+        wd.setDaemon(true);
+        wd.start();
+    }
+
+    /** One boot attempt: build state, bind, start serving. Returns when up (or failed). */
+    private static void bootOnce(File filesDir, int port, String tag) {
+        try {
+            L.i("boot: starting local api on 127.0.0.1:" + port + tag);
+            StateStore store = new StateStore(filesDir);
+            GameCatalog.ensure(store);   // generate catalog once, then it's plain state
+            GameCatalog.drift(store);    // evolve online counts across boots
+            Skins.ensure(store);         // real skin catalog + icon-pack thread
+            MapAssets.ensure(store);     // official map packs (engine bundles)
+            DressRes.ensure(store);      // decorate/skin resource pack
+            LocalHttpd server = new LocalHttpd(port, store);
+            server.start(15000, true);
+            httpd = server;
+            L.i("boot: local api is UP on http://127.0.0.1:" + port
+                    + " (users=" + store.userCount() + ")");
+        } catch (Throwable t) {
+            if (t instanceof java.net.BindException
+                    || (t.getCause() instanceof java.net.BindException)) {
+                L.i("boot" + tag + ": port " + port + " in use (sibling process/thread serving)");
+            } else {
+                L.e("boot" + tag + " failed: " + t);
+            }
+        }
+    }
+
+    /**
+     * True only if a real HTTP server answers on the port. A bare TCP connect is
+     * NOT enough: a foreign/junk socket that never speaks HTTP must not be
+     * mistaken for a healthy instance (and would block our bind anyway).
+     */
+    static boolean probeServing(int port) {
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", port), 500);
+            s.setSoTimeout(500);
+            java.io.OutputStream out = s.getOutputStream();
+            out.write("GET /health HTTP/1.0\r\n\r\n".getBytes("UTF-8"));
+            out.flush();
+            byte[] buf = new byte[16];
+            int n = s.getInputStream().read(buf);
+            return n > 0 && new String(buf, 0, n, "UTF-8").startsWith("HTTP/");
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            try { s.close(); } catch (Throwable ignore) {}
+        }
+    }
+
+    /** Host-rig only: reach the live server so a test can stop it beneath us. */
+    static LocalHttpd currentServer() {
+        return httpd;
+    }
+
+    public static boolean isRunning() {
+        return httpd != null && httpd.isUp();
+    }
+
+    private static boolean isUp() {
+        LocalHttpd h = httpd;
+        return h != null && h.isUp();
+    }
+}

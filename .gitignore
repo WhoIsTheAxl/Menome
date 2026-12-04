@@ -1,0 +1,29 @@
+# build outputs and downloaded toolchains (rebuilt by scripts/)
+build/
+dist/
+.javatools/
+*.idsig
+
+# engine build artifacts
+volkr-src/**/Bin/
+volkr-src/**/build/
+volkr-src/**/dependencies/
+volkr-src/engine-core/
+mf_deps_x/
+
+# object files
+*.o
+*.d
+*.a
+*.lib
+*.obj
+*.pdb
+*.exe
+
+# large binary assets inside engine tree
+volkr-src/**/*.tga
+volkr-src/**/*.png
+volkr-src/**/*.jpg
+volkr-src/**/*.dds
+volkr-src/**/*.wav
+volkr-src/**/*.mp3
