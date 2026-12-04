@@ -200,11 +200,15 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_LOG", "1");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Dynarec on Android can mis-translate certain instructions and
-                // segfault early (SIGSEGV right after lib load). SAFEFLAGS=2
-                // trades a little speed for correctness and has fixed similar
-                // early crashes in the wild; SHOWSEGV keeps a register dump on
-                // failure for further diagnosis.
+                // segfault early (SIGSEGV right after lib load). The combination
+                // below (SAFEFLAGS=2 + BIGBLOCK=0 + CALLRET=0, cache off) is the
+                // common box64rc recipe for apps that crash right after lib load;
+                // SHOWSEGV keeps a register dump on failure for diagnosis.
                 pb.environment().put("BOX64_DYNAREC_SAFEFLAGS", "2");
+                pb.environment().put("BOX64_DYNAREC_BIGBLOCK", "0");
+                pb.environment().put("BOX64_DYNAREC_CALLRET", "0");
+                pb.environment().put("BOX64_DYNACACHE", "0");
+                pb.environment().put("BOX64_DYNAREC_STRONGMEM", "1");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 sProcess = pb.start();
                 final Process p = sProcess;

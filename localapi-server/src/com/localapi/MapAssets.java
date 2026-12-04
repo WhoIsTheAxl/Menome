@@ -446,34 +446,48 @@ final class MapAssets {
         File dir = mapsDir(store);
         File pack = packFile(store);
         dir.mkdirs();
-        // Retry the whole download+verify cycle so a corrupt/stale pack from a
-        // previous run is re-fetched instead of failing forever.
-        Exception last = null;
-        for (int attempt = 1; attempt <= PACK_ATTEMPTS; attempt++) {
-            try {
-                if (!pack.exists() || pack.length() < PACK_MIN_BYTES) {
-                    downloadPack(pack);
-                }
-                synchronized (LOCK) {
-                    if (indexed && !byGame.isEmpty()) return;
-                    verifyPack(pack);
-                    extractPack(store, pack);
-                    buildIndex(store);
-                }
-                return;
-            } catch (Exception e) {
-                last = e;
-                L.e("maps: ensurePack attempt " + attempt + " failed: " + e);
-                try { pack.delete(); } catch (Throwable ignored) {}
-                try { Thread.sleep(attempt * 5000L); }
-                catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw e;
+        // Cross-process lock: multiple app processes can boot at once. Without
+        // this they race on the same pack file (one deletes while another
+        // hashes/downloads), which previously produced persistent sha256
+        // mismatches on device.
+        File lockFile = new File(dir, "maps.tar.gz.lock");
+        FileOutputStream lockOut = new FileOutputStream(lockFile);
+        java.nio.channels.FileLock lock = null;
+        try {
+            lock = lockOut.getChannel().lock();
+            if (indexed && !byGame.isEmpty()) return;
+            // Retry the whole download+verify cycle so a corrupt/stale pack from a
+            // previous run is re-fetched instead of failing forever.
+            Exception last = null;
+            for (int attempt = 1; attempt <= PACK_ATTEMPTS; attempt++) {
+                try {
+                    if (!pack.exists() || pack.length() < PACK_MIN_BYTES) {
+                        downloadPack(pack);
+                    }
+                    synchronized (LOCK) {
+                        if (indexed && !byGame.isEmpty()) return;
+                        verifyPack(pack);
+                        extractPack(store, pack);
+                        buildIndex(store);
+                    }
+                    return;
+                } catch (Exception e) {
+                    last = e;
+                    L.e("maps: ensurePack attempt " + attempt + " failed: " + e);
+                    try { pack.delete(); } catch (Throwable ignored) {}
+                    try { Thread.sleep(attempt * 5000L); }
+                    catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    }
                 }
             }
+            if (last != null) throw last;
+            throw new IOException("maps: ensurePack failed");
+        } finally {
+            try { if (lock != null) lock.release(); } catch (Throwable ignored) {}
+            try { lockOut.close(); } catch (Throwable ignored) {}
         }
-        if (last != null) throw last;
-        throw new IOException("maps: ensurePack failed");
     }
 
     private static void downloadPack(File pack) throws Exception {
@@ -485,6 +499,17 @@ final class MapAssets {
                         PACK_CONNECT_TIMEOUT_MS, PACK_READ_TIMEOUT_MS);
                 if (data == null || data.length < PACK_MIN_BYTES) {
                     throw new IOException("pack too small / empty");
+                }
+                // Verify the bytes BEFORE they touch disk, so a corrupt download
+                // can never be mistaken for a valid pack by another process.
+                String want = PACK_SHA256 == null ? "" : PACK_SHA256.trim();
+                if (!want.isEmpty()) {
+                    String got = sha256(data);
+                    if (!want.equalsIgnoreCase(got)) {
+                        throw new IOException("map pack sha256 mismatch ("
+                                + got.substring(0, 12) + "... != "
+                                + want.substring(0, 12) + "...) - rejected");
+                    }
                 }
                 atomicallyWrite(pack, data);
                 L.i("maps: pack stored (" + pack.length() + " bytes)");
@@ -824,6 +849,17 @@ final class MapAssets {
             if (c >= '0' && c <= '7') v = (v << 3) + (c - '0');
         }
         return v;
+    }
+
+    private static String sha256(byte[] data) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(data);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) {
+            sb.append(Character.forDigit((b >> 4) & 15, 16));
+            sb.append(Character.forDigit(b & 15, 16));
+        }
+        return sb.toString();
     }
 
     private static String sha256(File f) throws Exception {
