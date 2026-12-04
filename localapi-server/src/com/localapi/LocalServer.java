@@ -54,6 +54,7 @@ public final class LocalServer {
                 new File(new File(filesDir, "localapi"), "skins_seed.json"));
         copySeedAsset(app, "localapi/ScriptSetting.csv",
                 new File(new File(filesDir, "localapi"), "games_seed.csv"));
+        MapAssets.setContext(app);
         start(filesDir, PORT);
         // Gameplay server (engine 10068) — stage the runtime bundle, bring up
         // the room-monitor stand-in, then launch the binary. All best-effort:

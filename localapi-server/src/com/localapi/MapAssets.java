@@ -74,6 +74,9 @@ final class MapAssets {
     private static volatile boolean indexed;
     private static boolean packThreadStarted;
     private static volatile StateStore sStore;
+    /** App context captured at boot so the synthetic BedWars path can trigger
+     *  GameServerManager staging on demand (its bundle is the map source). */
+    private static volatile android.content.Context sAppContext;
 
     /** scriptType (g####) -> map bundle entry (zipName/version/mapName...). */
     private static volatile Map<String, JSONObject> byGame =
@@ -96,6 +99,11 @@ final class MapAssets {
         }
     }
 
+    /** Capture the app context so on-demand bundle staging can run. */
+    static void setContext(android.content.Context ctx) {
+        if (ctx != null) sAppContext = ctx.getApplicationContext();
+    }
+
     /**
      * Synthesize a BedWars (g1008) map bundle from the runtime bundle's
      * maps/g1008/m1008_2 directory when the official maps pack is not
@@ -104,13 +112,30 @@ final class MapAssets {
      * the CDN. Best-effort: no-op if the bundle map dir is absent.
      */
     static void ensureSyntheticBedWars(StateStore store) {
+        // GameServerManager stages the bundle at filesDir/gameserver-bundle,
+        // while store.baseDir() is filesDir/localapi — so go up one level.
+        File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
+        File mapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
+        // The runtime bundle is staged by GameServerManager on a background
+        // thread that may not have finished when the client first plays.
+        // Wait briefly (outside the lock) for the bundle's map dir to appear so
+        // the synthetic BedWars entry can be registered instead of failing the
+        // download.
+        if (!mapDir.isDirectory() && sAppContext != null) {
+            try { GameServerManager.ensure(sAppContext); }
+            catch (Throwable t) { L.e("maps: trigger staging failed: " + t); }
+        }
+        if (!mapDir.isDirectory()) {
+            for (int i = 0; i < 60 && !mapDir.isDirectory(); i++) {
+                try { Thread.sleep(500L); }
+                catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt(); break;
+                }
+            }
+        }
+        if (!mapDir.isDirectory()) return;
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
-            // GameServerManager stages the bundle at filesDir/gameserver-bundle,
-            // while store.baseDir() is filesDir/localapi — so go up one level.
-            File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
-            File mapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
-            if (!mapDir.isDirectory()) return;
             File mapsDir = mapsDir(store);
             String zipName = "m1008_2.1700000000000.zip";
             File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
