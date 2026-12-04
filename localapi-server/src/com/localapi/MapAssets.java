@@ -104,6 +104,14 @@ final class MapAssets {
         if (ctx != null) sAppContext = ctx.getApplicationContext();
     }
 
+    private static boolean isMainThread() {
+        try {
+            return android.os.Looper.myLooper() == android.os.Looper.getMainLooper();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /**
      * Synthesize a BedWars (g1008) map bundle from the runtime bundle's
      * maps/g1008/m1008_2 directory when the official maps pack is not
@@ -121,11 +129,17 @@ final class MapAssets {
         // Wait briefly (outside the lock) for the bundle's map dir to appear so
         // the synthetic BedWars entry can be registered instead of failing the
         // download.
-        if (!mapDir.isDirectory() && sAppContext != null) {
+        if (!mapDir.isDirectory() && sAppContext != null && !isMainThread()) {
             try { GameServerManager.ensure(sAppContext); }
             catch (Throwable t) { L.e("maps: trigger staging failed: " + t); }
         }
         if (!mapDir.isDirectory()) {
+            if (isMainThread()) {
+                // Never block or do network on the main thread; the
+                // background staging thread will finish and entryForGame()
+                // re-runs this on a worker thread later.
+                return;
+            }
             for (int i = 0; i < 60 && !mapDir.isDirectory(); i++) {
                 try { Thread.sleep(500L); }
                 catch (InterruptedException ie) {

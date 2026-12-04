@@ -78,6 +78,13 @@ public final class GameServerManager {
      * "no gameplay server this boot" — the map-phase behavior is untouched.
      */
     public static void ensure(Context context) {
+        // Never do network I/O on the main thread (Android throws
+        // NetworkOnMainThreadException). Callers on the main thread must
+        // defer to the background staging thread.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            L.i("gs: ensure skipped on main thread");
+            return;
+        }
         synchronized (LOCK) {
             if (sAttempted) return;
             sAttempted = true;
@@ -102,6 +109,7 @@ public final class GameServerManager {
                     L.i("gs: bundle staged at " + sBundleDir);
                 }
             } catch (Throwable t) {
+                sAttempted = false; // allow retry on a later (non-main) call
                 L.e("gs: ensure failed: " + t);
             }
         }
@@ -115,10 +123,13 @@ public final class GameServerManager {
                 File bin = findBinary(context);
                 File box64 = findBox64(context);
                 if (bin != null) chmod(bin);
+                if (sBundleDir == null) {
+                    sBundleDir = new File(context.getFilesDir(), BUNDLE_DIR);
+                    sBundleDir.mkdirs();
+                }
                 File cfg = new File(sBundleDir, "serverConfig.json");
-                if (bin == null || !cfg.exists()) {
-                    L.i("gs: not started (binary=" + (bin != null)
-                            + " cfg=" + cfg.exists() + ")");
+                if (bin == null) {
+                    L.i("gs: not started (binary=false)");
                     return;
                 }
                 MonitorServer.start();
