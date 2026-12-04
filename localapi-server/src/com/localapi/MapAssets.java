@@ -94,9 +94,8 @@ final class MapAssets {
         sStore = store;
         loadIndex(store);
         startPackThread(store);
-        try { ensureSyntheticBedWars(store); } catch (Throwable t) {
-            L.e("maps: synthetic bedwars failed: " + t);
-        }
+        // Depend on the official maps.tar.gz pack (Volkr-Learn's original).
+        // Do not synthesize a BedWars bundle; the pack is the source of truth.
     }
 
     /** Capture the app context so on-demand bundle staging can run. */
@@ -237,9 +236,6 @@ final class MapAssets {
 
     /** scriptType -> map bundle entry, or null (also accepts "1008" form). */
     static JSONObject entryForGame(String scriptType) {
-        if (sStore != null) {
-            try { ensureSyntheticBedWars(sStore); } catch (Throwable ignored) {}
-        }
         if (!indexed && sStore != null) {
             synchronized (LOCK) {
                 if (!indexed) {
