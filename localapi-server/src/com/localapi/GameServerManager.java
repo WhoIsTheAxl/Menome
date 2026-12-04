@@ -56,7 +56,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b5"; // merged stubs bundle re-upload + minimal Match.lua + pcall guards
+    private static final String STAGE_VERSION = "g1008-b6"; // Match.lua: team setup, beds, PvP toggle, win/lose match flow
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
