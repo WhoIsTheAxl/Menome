@@ -1,299 +1,500 @@
--- GameMatch: BedWars match flow (team setup, beds, PvP toggle, win/lose).
--- Implements the documented BedWars round: teams + beds from TeamConfig,
--- grace-period PvP toggle, bed destruction, respawn purchase tiers,
--- elimination and last-team-standing victory.
-GameMatch = GameMatch or {}
-local M = GameMatch
-
-M.Teams = M.Teams or {}
-M.beds = M.beds or {}
-M.respawnCounts = M.respawnCounts or {}
-M.allowPvp = false
-M.started = false
-M.gameOver = false
-M.winnerTeam = nil
-M.prepareTime = 20
-M.gameTime = 1200
-M.gameOverTime = 20
+-- T/Global shim (engine_base helper not shipped in this bundle)
+Global = Global or {}
+function T(tb, key, value)
+    local ret = tb[key]
+    if ret ~= nil then
+        return value or ret
+    end
+    if value == nil then
+        value = {}
+    end
+    tb[key] = value
+    return value
+end
 
 local function SLOG(msg, level)
     if HostApi and HostApi.log then pcall(HostApi.log, tostring(msg), level or 0) end
 end
-local function safe(name, fn)
-    local ok, err = pcall(fn)
-    if not ok then SLOG("GameMatch." .. name .. " failed: " .. tostring(err), 2) end
-    return ok, err
-end
-local function get(t, k, default)
-    if type(t) == "table" and t[k] ~= nil then return t[k] end
-    return default
-end
-local function argsStr(...)
-    local n = select("#", ...)
-    local parts = {}
-    for i = 1, n do
-        parts[i] = tostring(select(i, ...))
-    end
-    return table.concat(parts, ", ")
-end
 
-function M:setupTeams()
-    safe("setupTeams", function()
-        local TC = _G.TeamConfig
-        if TC and type(TC.Teams) == "table" then
-            for id, t in pairs(TC.Teams) do
-                M.Teams[id] = M.Teams[id] or {}
-                local team = M.Teams[id]
-                team.id = id
-                team.name = get(t, "name", "Team " .. tostring(id))
-                team.initPos = get(t, "initPos", team.initPos)
-                team.bedPos = get(t, "bedPos", team.bedPos)
-                team.bedYaw = get(t, "bedYaw", team.bedYaw or 0)
-                team.clothBlockId = get(t, "clothBlockId", team.clothBlockId or 35)
-                team.homeArea = get(t, "homeArea", team.homeArea)
-                team.cannotPlaceBlock = get(t, "cannotPlaceBlock", team.cannotPlaceBlock)
-                team.resourcePointId = get(t, "resourcePointId", team.resourcePointId)
-                team.alive = true
-                team.players = team.players or {}
-                M.beds[id] = true
-                team.bedAlive = true
-            end
-            if type(TC.getTeamCount) == "function" then
-                SLOG("GameMatch: teamCount=" .. tostring(TC:getTeamCount()), 0)
-            end
-        end
-        if next(M.Teams) == nil then
-            for i = 1, 4 do
-                M.Teams[i] = { id = i, name = "Team " .. i, alive = true, players = {}, bedAlive = true }
-                M.beds[i] = true
-            end
-            SLOG("GameMatch: using default 4-team scaffold", 1)
-        end
-    end)
-end
+local GameTeam = require "game.data.GameTeam"
+---@type RecentPlayUtil
+local RecentPlayUtil = T(Global, "RecentPlayUtil")
+---@type QualifyingHelper
+local QualifyingHelper = T(Global, "QualifyingHelper")
+---@type SRankUtil
+local SRankUtil = T(Global, "SRankUtil")
+---@type CreditScoreUtil
+local CreditScoreUtil = T(Global, "CreditScoreUtil")
+---@type SGameLicense
+local SGameLicense = T(Global, "SGameLicense")
+---@type SGamePass
+local SGamePass = T(Global, "SGamePass")
+---@type TaskUtil
+local TaskUtil = T(Global, "TaskUtil")
+---@type GameStateReport
+local GameStateReport = T(Global, "GameStateReport")
+---@type GainsConfig
+local GainsConfig = T(Global, "GainsConfig")
+---@type GameMsgServer
+local GameMsgServer = T(Global, "GameMsgServer")
+---@type BackHallManager
+local BackHallManager = T(Global, "BackHallManager")
+---@type ReconnectUtil
+local ReconnectUtil = T(Global, "ReconnectUtil")
+CanBreakBedTime = 0
+---@class GameMatch
+GameMatch = {}
+GameMatch.Status = {
+    WaitingPlayer = 1,
+    GameRunning = 2,
+    GameOver = 3,
+}
+---@type GameTeam[]
+GameMatch.Teams = {}
+GameMatch.curStatus = GameMatch.Status.WaitingPlayer
+GameMatch.startServerTime = os.time()
+GameMatch.startGameTime = os.time()
+GameMatch.startGamePlayer = 0
 
-function M:initBeds()
-    safe("initBeds", function()
-        for id, team in pairs(M.Teams) do
-            M.beds[id] = true
-            team.bedAlive = true
-            if team.bedPos then
-                safe("placeBed " .. tostring(id), function()
-                    if GameServer and GameServer.placeBed then
-                        GameServer:placeBed(id, team.bedPos)
-                    end
-                end)
-            end
-        end
-        local n = 0
-        for _ in pairs(M.Teams) do n = n + 1 end
-        SLOG("GameMatch: beds initialized for " .. tostring(n) .. " teams", 0)
-    end)
-end
+local checkDisconnectInterval = 30
+local maxDisconnectTime = 15
 
-function M:setAllowPvp(value)
-    M.allowPvp = (value == true)
-    SLOG("GameMatch: allowPvp=" .. tostring(M.allowPvp), 0)
-    safe("setAllowPvp delegate", function()
-        local TC = _G.TeamConfig
-        if type(TC) == "table" then TC.allowPvp = M.allowPvp end
-    end)
-end
-
-function M:init()
+function GameMatch:init()
     SLOG("GameMatch:init ENTRY", 1)
-    M.Teams = M.Teams or {}
-    M.beds = M.beds or {}
-    M.respawnCounts = M.respawnCounts or {}
-    M.allowPvp = false
-    M.started = false
-    M.gameOver = false
-    M.winnerTeam = nil
-    safe("init setupTeams", function() M:setupTeams() end)
-    safe("init initBeds", function() M:initBeds() end)
-    SLOG("GameMatch:init (BedWars match flow) done", 0)
+    isGameStart = false
+    isGameEnd = false
+    ---init teams
+    local teams = TeamConfig:getTeams()
+    for _, config in pairs(teams) do
+        local team = GameTeam.new(config, TeamColor:getTeamColor(config.id))
+        GameMatch.Teams[config.id] = team
+    end
+    WaitingPlayerTask:start()
+    TreasureChallenge:setSeasonRefreshTimer()
+    GameMatch.startServerTime = os.time()
+    --GameStateReport:reportGameInit()
     SLOG("GameMatch:init EXIT", 1)
 end
 
-function M:initMatch()
-    M:init()
-    SLOG("GameMatch:initMatch (hall) done", 0)
-end
-
-function M:onGameInit(config)
-    safe("onGameInit", function()
-        M:init()
-        if type(config) == "table" then
-            if config.prepareTime then M.prepareTime = config.prepareTime end
-            if config.gameTime then M.gameTime = config.gameTime end
-            if config.gameOverTime then M.gameOverTime = config.gameOverTime end
-        end
-        safe("read GameConfig", function()
-            local GC = _G.GameConfig
-            if type(GC) == "table" then
-                if GC.prepareTime then M.prepareTime = GC.prepareTime end
-                if GC.gameTime then M.gameTime = GC.gameTime end
-                if GC.mapId then M.mapId = GC.mapId end
-            end
-        end)
-    end)
-end
-
-function M:onGameStart()
-    SLOG("GameMatch:onGameStart ENTRY", 1)
-    safe("onGameStart", function()
-        M.started = true
-        M:setAllowPvp(false)
-        SLOG("GameMatch: game started, prepareTime=" .. tostring(M.prepareTime), 0)
-    end)
-    SLOG("GameMatch:onGameStart EXIT", 1)
-end
-
-function M:enablePvp()
-    M:setAllowPvp(true)
-    SLOG("GameMatch: PvP enabled", 0)
-end
-
-function M:playerTeam(playerId)
-    for id, team in pairs(M.Teams) do
-        if type(team.players) == "table" then
-            for _, pid in ipairs(team.players) do
-                if pid == playerId then return id end
+---创建出未成功登陆的AI玩家暂时先代替玩家
+function GameMatch:createUnLoginPlayerAI()
+    local infoList = GameInfoManager:getAllPlayerInfo()
+    for userId, info in pairs(infoList) do
+        userId = tonumber(userId)
+        if not PlayerManager:getPlayerByUserId2(userId) and PlayerManager:getPlayerCount2() < PlayerManager:getRoomMaxPlayer() then
+            local attr = GameServer:getRoomManager():getUserAttrInfo(userId)
+            if attr then
+                local teamId = info:getValue("teamId", true)
+                AITeamManager:newAi(0, teamId, userId, attr.name)
             end
         end
     end
-    return nil
 end
 
-function M:destroyBed(teamId)
-    SLOG("GameMatch:destroyBed ENTRY teamId=" .. tostring(teamId), 1)
-    safe("destroyBed", function()
-        if M.beds[teamId] == nil then return end
-        M.beds[teamId] = false
-        if M.Teams[teamId] then M.Teams[teamId].bedAlive = false end
-        SLOG("GameMatch: bed destroyed for team " .. tostring(teamId), 1)
-        safe("notify bed destroyed", function()
-            if GamePacketSender and GamePacketSender.sendBedDestroyed then
-                GamePacketSender:sendBedDestroyed(teamId)
-            end
-        end)
-        M:checkWinCondition()
-    end)
-    SLOG("GameMatch:destroyBed EXIT teamId=" .. tostring(teamId), 1)
-end
-
-function M:destroyAllBeds()
-    safe("destroyAllBeds", function()
-        for id, _ in pairs(M.Teams) do M:destroyBed(id) end
-    end)
-end
-
-function M:onPlayerDeath(playerId, killerId)
-    SLOG("GameMatch:onPlayerDeath ENTRY playerId=" .. tostring(playerId) .. " killerId=" .. tostring(killerId), 1)
-    safe("onPlayerDeath", function()
-        M.respawnCounts[playerId] = (M.respawnCounts[playerId] or 0) + 1
-        local count = M.respawnCounts[playerId]
-        local teamId = M:playerTeam(playerId)
-        local bedAlive = (teamId ~= nil and M.beds[teamId] == true)
-        SLOG("GameMatch: player " .. tostring(playerId) .. " died, bedAlive=" .. tostring(bedAlive) .. " respawnCount=" .. tostring(count), 0)
-        safe("send BuyRespawn", function()
-            if GamePacketSender and GamePacketSender.sendBuyRespawn then
-                local tiers = { {time=10, price=5}, {time=10, price=5}, {time=10, price=5},
-                                {time=10, price=10}, {time=10, price=10},
-                                {time=10, price=30} }
-                local tier = tiers[count] or tiers[#tiers]
-                GamePacketSender:sendBuyRespawn(playerId, tier.time, tier.price)
-            end
-        end)
-        if not bedAlive then
-            M:eliminatePlayer(playerId)
+function GameMatch:startMatch()
+    SLOG("GameMatch:startMatch ENTRY", 1)
+    ServerHelper.putBoolPrefs("DisableRemovePlayer", true)
+    isGameStart = true
+    self.curStatus = GameMatch.Status.GameRunning
+    self.startGameTime = os.time()
+    self.startGamePlayer = SettlementManager:getPlayerCount()
+    self.startAIPlayer = 0
+    self.player_hollow_die_count = 0
+    self.ai_hollow_die_count = 0
+    TaskUtil:initTeamPlayWithRecord()
+    for _, player in pairs(PlayerManager:getPlayers()) do
+        if PlayerManager:isAIPlayer(player) then
+            self.startAIPlayer = self.startAIPlayer + 1
         end
-    end)
-    SLOG("GameMatch:onPlayerDeath EXIT playerId=" .. tostring(playerId), 1)
-end
-
-function M:eliminatePlayer(playerId)
-    safe("eliminatePlayer", function()
-        SLOG("GameMatch: eliminating player " .. tostring(playerId), 1)
-        for id, team in pairs(M.Teams) do
-            if type(team.players) == "table" then
-                for i = #team.players, 1, -1 do
-                    if team.players[i] == playerId then table.remove(team.players, i) end
-                end
-            end
-        end
-        M:checkWinCondition()
-    end)
-end
-
-function M:checkWinCondition()
-    SLOG("GameMatch:checkWinCondition ENTRY", 1)
-    safe("checkWinCondition", function()
-        if M.gameOver then return end
-        local aliveTeams = {}
-        for id, team in pairs(M.Teams) do
-            local bedAlive = (M.beds[id] == true)
-            local hasPlayers = (type(team.players) == "table" and #team.players > 0)
-            if bedAlive or hasPlayers then
-                table.insert(aliveTeams, id)
-            end
-        end
-        if #aliveTeams <= 1 then
-            M.gameOver = true
-            M.winnerTeam = aliveTeams[1]
-            SLOG("GameMatch: game over, winner=" .. tostring(M.winnerTeam), 0)
-            safe("trigger match end", function()
-                if GameEvents and GameEvents.trigger then
-                    GameEvents:trigger(20, M.winnerTeam)
-                elseif HostApi and HostApi.triggerGameAction then
-                    HostApi:triggerGameAction(20, M.winnerTeam)
-                end
-            end)
-        end
-    end)
-    SLOG("GameMatch:checkWinCondition EXIT", 1)
-end
-
-function M:onPlayerJoin(playerId, teamId)
-    safe("onPlayerJoin", function()
-        teamId = teamId or 1
-        M.Teams[teamId] = M.Teams[teamId] or { id = teamId, name = "Team " .. teamId, alive = true, players = {}, bedAlive = true }
-        M.Teams[teamId].players = M.Teams[teamId].players or {}
-        table.insert(M.Teams[teamId].players, playerId)
-        M.beds[teamId] = (M.beds[teamId] ~= false)
-        SLOG("GameMatch: player " .. tostring(playerId) .. " joined team " .. tostring(teamId), 0)
-    end)
-end
-
-function M:onPlayerLeave(playerId)
-    safe("onPlayerLeave", function()
-        M:eliminatePlayer(playerId)
-    end)
-end
-
-function M:isPvpAllowed() return M.allowPvp == true end
-function M:isGameOver() return M.gameOver == true end
-function M:getWinner() return M.winnerTeam end
-
-function M:stop()
-    M.started = false
-    M.gameOver = true
-    SLOG("GameMatch: stopped", 0)
-end
-
-local mt = { __index = function(t, k)
-    if rawget(t, k) == nil then
-        local f = function(self, ...)
-            SLOG("GameMatch." .. tostring(k) .. " called (no-op sink) args=[" .. argsStr(...) .. "]", 1)
-            return self
-        end
-        rawset(t, k, f)
-        return f
     end
-    return rawget(t, k)
-end }
-setmetatable(M, mt)
 
-_G["GameMatch"] = M
-_G["Match"] = M
-return M
+    self:createUnLoginPlayerAI()
+    ---调整队伍
+    GameInfoManager.Instance():adjustTeam()
+    ---不让玩家进入
+    HostApi.sendStartGame(PlayerManager:getPlayerCount())
+    GainsConfig:onGameStart()
+    GameStore:updateTabStatus()
+    local players = PlayerManager:getPlayers2()
+    for _, player in pairs(players) do
+        player:setShowName(player:buildShowName())
+        ---回满血
+        player:setHealth(player:getMaxHealth())
+        player:sendPacket({
+            pid = "SyncStartGameTime",
+            startGameTime = self.startGameTime
+        })
+        if player:checkReady() then
+            player:onSpawnInGame(Define.INIT_PLAYER_ITEM_TYPE.GAME_START)
+            CommonPacketSender:sendGameStart(player)
+            GamePacketSender:sendGameConfig(player)
+            if PersonalTitleHelper then
+                PersonalTitleHelper:showCurrTitle(player)
+            end
+        end
+        CreditScoreUtil:onMatchStart(player, self.startGameTime)
+        Plugins.CallTargetPluginFunc("imbue", "onPlayerReady", player)
+        Plugins.CallTargetPluginFunc("effigy", "onPlayerReady", player)
+        --ServerReportEvent.match_room(player)
+        player.info:setValue(Define.BattleAttr.GameStartTime, self.startGameTime)
+    end
+
+    local watchers = PlayerManager:getWatchers()
+    for _, watcher in pairs(watchers) do
+        if watcher:checkReady() then
+            CommonPacketSender:sendGameStartToWatcher(watcher)
+        end
+    end
+
+    RewardManager:startGame()
+    RecentPlayUtil:recordGamePlayer()
+
+    if GameMatch:getLifeTeams() <= 1 then
+        GameMsgServer:sendSystemTipToAll(IMessages:msgGameOverByLittle())
+        self:endMatch()
+    else
+        GameMsgServer:sendSystemTipToAll(IMessages:msgGameStart())
+        GameTimeTask:start()
+    end
+
+    PropBlockConfig:createBedProtect()
+
+    if PlayerManager:getPlayerCount() ~= 16 or GameConfig.startPlayers ~= 16 or SettlementManager:getPlayerCount() ~= 16 then
+        print("PlayerManager:getPlayerCount()", PlayerManager:getPlayerCount())
+        print("GameConfig.startPlayers", GameConfig.startPlayers)
+        print("SettlementManager:getPlayerCount()", SettlementManager:getPlayerCount())
+    end
+    if Plugins.IsLoaded("game_gift") then
+        ---@type SGameGiftMgr
+        local SGameGiftMgr = T(Global, "SGameGiftMgr")
+        SGameGiftMgr:init()
+    end
+    Events.StartGameEvent:invoke()
+    CanBreakBedTime = os.time() + GameConfig.BedProtectTime
+    self:setAllPlayerStartGame()
+    SLOG("GameMatch:startMatch EXIT", 1)
+end
+
+function GameMatch:endMatch()
+    SLOG("GameMatch:endMatch ENTRY", 1)
+    isGameEnd = true
+    if GameConfig and GameConfig.gameTime then
+        HostApi.log("endMatch " .. GameConfig.gameTime)
+    end
+    self.curStatus = GameMatch.Status.GameOver
+    GameTimeTask:pureStop()
+
+    local finalWin = true
+    local winner = 0
+
+    if GameMatch:getLifeTeams() > 1 then
+        finalWin = false
+    end
+
+    local winTeam
+
+    for _, team in pairs(self.Teams) do
+        if finalWin and team:isDeath() == false then
+            winTeam = team
+            winner = team.id
+        end
+    end
+    SettlementManager:updateFinalSettlement(winner)
+
+    if finalWin and winTeam ~= nil then
+        local players = PlayerManager:getPlayers()
+        for _, player in pairs(players) do
+            GameMsgServer:sendSystemTipToPlayer(player.userId, IMessages:msgWinnerInfo(winTeam:getDisplayName(player:getLanguage())))
+            if player.teamId == winner then
+                SurveyManager:onGameEnd(player)
+            end
+        end
+    else
+        GameMsgServer:sendSystemTipToAll(IMessages:msgNoWinner(1))
+    end
+    AIManager:onGameOver()
+    HostApi.sendPlaySound(0, 10003)
+    GameOverTask:start()
+    ServerReportEvent.server_game_end()
+    ServerReportEvent.game_segment_details()
+    if Plugins.IsLoaded("game_gift") then
+        ---@type SGameGiftMgr
+        local SGameGiftMgr = T(Global, "SGameGiftMgr")
+        SGameGiftMgr:onGameEnd()
+    end
+    Plugins.CallTargetPluginFunc("play_again", "onGameEnd")
+    Events.EndGameEvent:invoke()
+    self:setAllPlayerStartGame()
+    SLOG("GameMatch:endMatch EXIT", 1)
+end
+
+function GameMatch:cleanPlayer()
+    if SpecialMode:moduleInfo(Define.ModeLimiterType.HaveReferee) and Plugins.IsLoaded("contest") then
+        local watchers = PlayerManager:getWatchers()
+        for _, watcher in pairs(watchers) do
+            if watcher and watcher.userId then
+                GamePacketSender:S2CNotificationWatcherLeave(watcher.userId, true)
+            end
+        end
+    end
+    self:doReport()
+    ---@type GamePlayer[]
+    local players = PlayerManager:getPlayers()
+    for _, player in pairs(players) do
+        BackHallManager:addPlayer(player)
+    end
+end
+
+function GameMatch:doReport()
+    ---@type GamePlayer[]
+    local players = PlayerManager:getPlayers()
+    for _, player in pairs(players) do
+        player:onQuit()
+    end
+    SRankUtil:tryReport()
+    GameServer:closeServer()
+end
+
+function GameMatch:getLifeTeams()
+    local lifeTeam = 0
+    for _, team in pairs(self.Teams) do
+        if team:isDeath() == false then
+            lifeTeam = lifeTeam + 1
+        end
+    end
+    return lifeTeam
+end
+
+function GameMatch:getRealLifeTeams()
+    local lifeTeam = 0
+    for _, team in pairs(self.Teams) do
+        if team.realLife then
+            lifeTeam = lifeTeam + 1
+        end
+    end
+    return lifeTeam
+end
+
+function GameMatch:ifGameOver()
+    if not isGameStart or isGameEnd then
+        return
+    end
+    local lifeTeam = self:getLifeTeams()
+    if lifeTeam <= 1 then
+        self:endMatch()
+    end
+end
+
+---@param player GamePlayer
+local function tryRespawn(player)
+    if player:canUseCross() then
+        player:rebirthWithCross()
+    else
+        local time = player:getRespawnTime()
+        HostApi.sendKeepItemAndReviveCountDown(player.rakssid, time, 1)
+        RespawnHelper.addRespawnCountdown(player, time)
+    end
+end
+
+---@param player GamePlayer
+function GameMatch:onPlayerDie(player, killerInfo)
+    player.isKeepItem = false
+    player.canRebirthWithoutBed = false
+    player.canDeathWithoutDrop = false
+    if not player.team or not player.isLife then
+        return
+    end
+    if player.damageType == "outOfWorld" and not killerInfo then
+        if PlayerManager:isAIPlayer(player) then
+            self.ai_hollow_die_count = (self.ai_hollow_die_count or 0) + 1
+        else
+            self.player_hollow_die_count = (self.player_hollow_die_count or 0) + 1
+        end
+    end
+
+    Plugins.CallTargetPluginFunc("imbue", "onPlayerDie", player)
+    SystemWorld:emit("onPlayerDie", player)
+    local armor = player:getCurArmor()
+    if player:canUseCross() then
+        player.rebirthPos = player:findRebirthPos()
+        player.isKeepItem = true
+        player.canRebirthWithoutBed = true
+        player.canDeathWithoutDrop = true
+    end
+    if player.team.isHaveBed then
+        if not player.isKeepItem then
+            RespawnPrivilege:onShowBuyKeepItem(player, killerInfo, armor)
+        else
+            tryRespawn(player)
+        end
+        local time = player:getRespawnTime()
+        PacketSender:broadCastPidPacket({
+            pid = "onPlayerTryRespawn",
+            teamId = player.teamId,
+            userId = player.userId,
+            time = time
+        })
+        return
+    end
+    player.realLife = false
+    if player.team:getRealLifePlayerCount() == 0 and not player.canRebirthWithoutBed then
+        ---没有队友存活，直接死亡，同时杀死弹出弹窗等待复活中的对友
+        for _, teammate in pairs(player.team.playerList) do
+            teammate:onDie()
+        end
+        if SpecialMode:isInPinnacleGame(GameConfig.specialModeId) then
+            GamePacketSender:sendPeakLoseStatement(player, killerInfo, armor)
+        end
+    else
+        ---有队友存活，弹出购买复活弹窗
+        local ai = AIManager:getAIByRakssid(player.rakssid)
+        if ai ~= nil then
+            ---AI不选择复活
+            ai.luaPlayer:onDie()
+        else
+            if player.isDisconnect then
+                ---掉线直接选择死亡
+                player:onDie()
+            else
+                if player.canRebirthWithoutBed then
+                    tryRespawn(player)
+                else
+                    RespawnPrivilege:onShowBuyRespawn(player, killerInfo, armor)
+                end
+            end
+        end
+    end
+    GameMatch:ifGameOver()
+end
+
+---@param player GamePlayer
+function GameMatch:onPlayerQuit(player)
+    RecentPlayUtil:updateRecentPlayRecord(player)
+    QualifyingHelper:onPlayerLogout(player)
+    TreasureChallenge:onPlayerLogout(player)
+    SGameLicense:onPlayerLogout(player)
+    SGamePass:onPlayerLogout(player)
+    player:onLogout()
+    player:onQuit()
+    local ai = AIManager:getAIByRakssid(player.rakssid)
+    if ai then
+        ai:onLogout()
+    end
+end
+
+local function getShrinkSpeed(MaxPos, MinPos, time)
+    local SOPos = VectorUtil.sub3(MaxPos, MinPos)
+    return VectorUtil.newVector3(SOPos.x / time , SOPos.y / time, SOPos.z / time)
+end
+
+local function showServerMovementAreaInfo(player)
+    local minPos = GameConfig.MovementArea:getMinPos()
+    local maxPos = GameConfig.MovementArea:getMaxPos()
+    player:sendPacket({
+        pid = "showToast",
+        isCenter = true,
+        content = "当前范围(x:y:z)" .. " min  " .. VectorUtil.hashVector3(minPos) .. "  max  " .. VectorUtil.hashVector3(maxPos) .. " 当前位置  " .. VectorUtil.hashVector3(player:getPosition()),
+        time = 2000
+    })
+end
+
+local function syncMovementArea(player, ticks)
+    player:sendPacket({
+        pid = "S2CMovementArea",
+        curGameTime = ticks,
+        poisonCircleImage = GameConfig.poisonCircleImage,
+        movementAreaReduceTime = GameConfig.movementAreaReduceTime,
+        finalMovementAreaStart = GameConfig.finalMovementAreaStart,
+        finalMovementAreaEnd = GameConfig.finalMovementAreaEnd,
+        movementAreaStart = GameConfig.movementAreaStart,
+        movementAreaEnd = GameConfig.movementAreaEnd,
+    })
+end
+
+function GameMatch:checkInArea(ticks)
+    if not GameConfig.MovementArea then
+        return
+    end
+    if GameConfig.movementAreaReduceTime and not self.movementAreaShrinkFinish then
+        ---缩圈
+        if GameConfig.movementAreaReduceTime <= ticks then
+            GameConfig.MovementArea:initByPos(GameConfig.finalMovementAreaStart, GameConfig.finalMovementAreaEnd)
+            self.movementAreaShrinkFinish = true
+        else
+            if not self.sShrinkSpeed or not self.eShrinkSpeed then
+                self.sShrinkSpeed = getShrinkSpeed(GameConfig.movementAreaStart, GameConfig.finalMovementAreaStart, GameConfig.movementAreaReduceTime)
+                self.eShrinkSpeed = getShrinkSpeed(GameConfig.movementAreaEnd, GameConfig.finalMovementAreaEnd, GameConfig.movementAreaReduceTime)
+            end
+            local sov3 = VectorUtil.newVector3(self.sShrinkSpeed.x * ticks, self.sShrinkSpeed.y * ticks, self.sShrinkSpeed.z * ticks )
+            local eov3 = VectorUtil.newVector3(self.eShrinkSpeed.x * ticks, self.eShrinkSpeed.y * ticks, self.eShrinkSpeed.z * ticks )
+            GameConfig.MovementArea:initByPos(VectorUtil.sub3i(GameConfig.movementAreaStart, sov3), VectorUtil.sub3i(GameConfig.movementAreaEnd, eov3))
+        end
+    end
+    local players = PlayerManager:getPlayers2()
+    ---@param player GamePlayer
+    for _, player in pairs(players) do
+        local inArea = false
+        if not player:isDead() and not GameConfig.MovementArea:inArea(player:getPosition()) then
+            ---提示
+            GameMsgServer:sendSystemTipToPlayer(player.userId, Messages:msgOutOfArea())
+            if not player.info:getBoolValue("isGliding") then
+                player:subHealth(GameConfig.outOfAreaHurt)
+            end
+            inArea = true
+        end
+        if player and player.showCurMovementArea then
+            showServerMovementAreaInfo(player)
+        end
+        if GameConfig.movementAreaReduceTime and player and not player.alreadySyncMovementArea then
+            syncMovementArea(player, ticks)
+            player.alreadySyncMovementArea = true
+        end
+    end
+end
+
+function GameMatch:checkDisconnectPlayer(ticks)
+    if not isGameStart or isGameEnd then
+        return
+    end
+    if ticks % checkDisconnectInterval == 0 then
+        local droppedPlayers = ReconnectUtil:getDroppedPlayers()
+        for _, player in pairs(droppedPlayers) do
+            if player.disconnectTime ~= 0 and os.time() - player.disconnectTime > maxDisconnectTime then
+                if player.isLife and player.team and not player.team:isDeath() and not player.team.isHaveBed then
+                    local onlineSurvivalCount = player.team:getOnlineSurvivalPlayerCount()
+                    if onlineSurvivalCount == 0 then
+                        player:subHealth(9999)
+                    end
+                end
+            end
+        end
+    end
+end
+
+function GameMatch:getTeamIsLife(teamId)
+    local team = self.Teams[teamId]
+    if not team then
+        return false
+    end
+    return not team:isDeath()
+end
+
+function GameMatch:setAllPlayerStartGame()
+    local players = PlayerManager:getPlayers2()
+    for _, player in pairs(players) do
+        player:setGameState()
+    end
+end
+
+function GameMatch:getRealPlayerCount()
+    local count = 0
+    local players = PlayerManager:getPlayers2()
+    for _, player in pairs(players) do
+        if not PlayerManager:isAIPlayer(player) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+return GameMatch
