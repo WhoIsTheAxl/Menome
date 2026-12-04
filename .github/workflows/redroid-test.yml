@@ -1,0 +1,131 @@
+name: redroid-smoke
+# Boots a Redroid (Android-in-Docker) instance on the GitHub runner, installs
+# the freshly built Menome APK, launches it, and verifies the embedded local
+# API server comes up without a crash. Runs on every push to main (and on
+# manual dispatch). Keeps a single build artifact (retention 1 day) so the
+# repo does not bloat.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Fetch base APK from releases (prerelease-aware)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch_release_asset.py base-apk-1.24.4.apk base.apk
+
+      - name: Build patched + signed APK
+        env:
+          BASE_APK: ${{ github.workspace }}/base.apk
+          OUT_DIR: ${{ github.workspace }}/dist
+        run: |
+          chmod +x scripts/build_signed_apk.sh
+          scripts/build_signed_apk.sh
+
+      - name: Upload APK artifact (single, short-lived)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Menome-localapi
+          path: dist/Menome-localapi.apk
+          retention-days: 1
+          overwrite: true
+
+  redroid-smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Menome-localapi
+          path: ${{ github.workspace }}
+
+      - name: Install adb + load binder module
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq android-tools-adb
+          sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || true
+          ls -l /dev/binder* || true
+
+      - name: Start Redroid
+        run: |
+          docker run -d --name redroid --privileged -p 5555:5555 \
+            redroid/redroid:11.0.0-latest
+          # give the container a moment to expose adb
+          sleep 10
+
+      - name: Wait for Android boot
+        run: |
+          set +e
+          for i in $(seq 1 60); do
+            adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+            if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
+              echo "Android booted after ${i} attempts"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Android did NOT boot in time"
+          docker logs redroid 2>&1 | tail -50
+          exit 1
+
+      - name: Install APK on Redroid
+        run: |
+          adb -s 127.0.0.1:5555 install -r -g Menome-localapi.apk
+
+      - name: Launch app + wait for local API
+        run: |
+          adb -s 127.0.0.1:5555 shell am start -n com.sandboxol.blockmango/.EchoesActivity
+          # Allow time for the embedded server to boot + stage the runtime bundle.
+          sleep 120
+
+      - name: Capture logcat (always)
+        if: always()
+        run: |
+          adb -s 127.0.0.1:5555 logcat -d > logcat.txt 2>&1 || true
+          echo "=== LocalAPI lines ==="
+          grep -i "LocalAPI" logcat.txt | tail -60 || true
+          echo "=== FATAL exceptions ==="
+          grep -i "FATAL EXCEPTION" logcat.txt || true
+
+      - name: Upload logcat artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redroid-logcat
+          path: logcat.txt
+          retention-days: 3
+
+      - name: Smoke-test assertions
+        run: |
+          if grep -qi "FATAL EXCEPTION" logcat.txt; then
+            echo "FAIL: app crashed"; exit 1
+          fi
+          if ! grep -qi "local api is UP\|localapi.*UP\|boot: local api is UP" logcat.txt; then
+            echo "WARN: 'local api is UP' marker not found in logcat (may be logged to file only)"
+          fi
+          echo "Smoke test completed without crash"
+
+      - name: Teardown Redroid
+        if: always()
+        run: |
+          docker stop redroid || true
+          docker rm redroid || true

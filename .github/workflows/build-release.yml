@@ -42,6 +42,8 @@ jobs:
         with:
           name: Menome-localapi
           path: dist/Menome-localapi.apk
+          retention-days: 1
+          overwrite: true
 
       - name: Attach to release
         env:
@@ -51,7 +53,9 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="wip-${GITHUB_RUN_NUMBER}"
           fi
-          gh release create "$TAG" --title "Menome localapi $TAG" \
+          # Keep a single "latest" build per push: overwrite instead of
+          # accumulating one release per run.
+          gh release create latest --title "Menome localapi (latest)" \
             --notes "Automated patched build (client API rewired to the embedded loopback server)." \
-            || true
-          gh release upload "$TAG" dist/Menome-localapi.apk --clobber
+            --prerelease 2>/dev/null || true
+          gh release upload latest dist/Menome-localapi.apk --clobber
