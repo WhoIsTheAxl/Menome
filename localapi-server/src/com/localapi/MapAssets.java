@@ -711,6 +711,13 @@ final class MapAssets {
             if (f.exists() && f.length() > 0) {
                 try {
                     JSONObject idx = new JSONObject(slurp(f));
+                    // A previous build synthesized a BedWars-only index; never
+                    // trust it — the official maps.tar.gz pack is the source
+                    // of truth and must be loaded/extracted instead.
+                    if ("synthetic".equals(idx.optString("packSha256", ""))) {
+                        try { f.delete(); } catch (Throwable ignored) {}
+                        return;
+                    }
                     Map<String, JSONObject> g = new HashMap<String, JSONObject>();
                     JSONObject games = idx.optJSONObject("games");
                     if (games != null) {
