@@ -106,7 +106,9 @@ final class MapAssets {
     static void ensureSyntheticBedWars(StateStore store) {
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
-            File bundleDir = new File(store.baseDir(), "gameserver-bundle");
+            // GameServerManager stages the bundle at filesDir/gameserver-bundle,
+            // while store.baseDir() is filesDir/localapi — so go up one level.
+            File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
             File mapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
             if (!mapDir.isDirectory()) return;
             File mapsDir = mapsDir(store);
