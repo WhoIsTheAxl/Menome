@@ -49,6 +49,11 @@ public final class GameServerManager {
     /** x86_64 GameServer binary names we accept (in bundle dir or nativeLibraryDir). */
     private static final String[] GS_BINARY_NAMES = new String[]{
             "libgameserver.so", "GameServer", "gameserver", "GameServer-x86_64"};
+    /** x86_64 glibc/runtime libs the GameServer ELF needs, shipped as APK
+     *  assets under assets/gameserver/lib/ and extracted into the bundle dir
+     *  so box64 can resolve them via BOX64_LD_LIBRARY_PATH. */
+    private static final String[] GS_LIB_NAMES = new String[]{
+            "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6"};
     private static final String STAGE_VERSION_FILE = "stage-version";
     private static final String STAGE_VERSION = "g1008-b3"; // bump to restage (BedWars ScriptMain.lua + BedWarServer.lua integrated)
     private static final String ASSET_VERSION_FILE = "asset-version";
@@ -96,6 +101,9 @@ public final class GameServerManager {
                 // extract it into the bundle dir on first run so it is available
                 // even before the runtime bundle download completes.
                 extractAssetBinary(context);
+                // Ship the x86_64 glibc libs the GameServer needs so box64 can
+                // resolve them on Android (no system glibc there).
+                extractAssetLibs(context);
                 File marker = new File(sBundleDir, STAGE_VERSION_FILE);
                 String expectedStage = STAGE_VERSION + "|" + appVersionTag(context);
                 boolean needStage = !marker.exists()
@@ -127,6 +135,7 @@ public final class GameServerManager {
                     sBundleDir = new File(context.getFilesDir(), BUNDLE_DIR);
                     sBundleDir.mkdirs();
                 }
+                try { extractAssetLibs(context); } catch (Throwable ignored) {}
                 File cfg = new File(sBundleDir, "serverConfig.json");
                 if (bin == null) {
                     L.i("gs: not started (binary=false)");
@@ -162,6 +171,14 @@ public final class GameServerManager {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.directory(sBundleDir);          // CWD: resource.cfg lives here
                 pb.redirectErrorStream(true);
+                // Point box64 at the bundled x86_64 glibc libs (extracted from
+                // the APK) so it can resolve the GameServer's NEEDED libs on
+                // Android, where no system glibc exists.
+                if (sBundleDir != null) {
+                    String lp = sBundleDir.getAbsolutePath();
+                    pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
+                    pb.environment().put("LD_LIBRARY_PATH", lp);
+                }
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {
@@ -338,10 +355,38 @@ public final class GameServerManager {
                 tmp.delete();
             }
             writeText(marker, tag);
-        } catch (Throwable t) {
+                    } catch (Throwable t) {
             // Asset not shipped (older APK) — bundle download path still applies.
             try { tmp.delete(); } catch (Throwable ignored) {}
             L.i("gs: no GameServer asset to extract (" + t + ")");
+        }
+    }
+
+    /** Extract the x86_64 glibc libs shipped under assets/gameserver/lib/ into
+     *  the bundle dir so box64 can resolve them. Best-effort; missing libs
+     *  only mean "GameServer won't start this boot". */
+    private static void extractAssetLibs(Context context) {
+        if (sBundleDir == null) return;
+        sBundleDir.mkdirs();
+        for (String name : GS_LIB_NAMES) {
+            File dst = new File(sBundleDir, name);
+            if (dst.exists() && dst.length() > 0) continue;
+            File tmp = new File(sBundleDir, name + ".tmp");
+            try {
+                java.io.InputStream in = context.getAssets().open("gameserver/lib/" + name);
+                java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                out.close(); in.close();
+                if (dst.exists()) dst.delete();
+                tmp.renameTo(dst);
+                chmod(dst);
+                L.i("gs: extracted lib asset " + name + " (" + dst.length() + " bytes)");
+            } catch (Throwable t) {
+                try { tmp.delete(); } catch (Throwable ignored) {}
+                L.i("gs: no lib asset " + name + " (" + t + ")");
+            }
         }
     }
 

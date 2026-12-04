@@ -129,6 +129,27 @@ else
   echo "WARNING: GameServer-x86_64 unavailable on releases — relying on bundle download" >&2
 fi
 
+# --- x86_64 glibc libs for box64 (Android has no system glibc) ---
+echo "== inject x86_64 glibc libs (for box64) =="
+LIBS_DIR="$BUILD/gstmp/assets/gameserver/lib"
+mkdir -p "$LIBS_DIR"
+for lname in libc.so.6 libm.so.6 libgcc_s.so.1 libstdc++.so.6; do
+  src=""
+  for cand in "/usr/lib/x86_64-linux-gnu/$lname" "/lib/x86_64-linux-gnu/$lname"; do
+    if [ -f "$cand" ]; then src="$cand"; break; fi
+  done
+  if [ -n "$src" ]; then
+    cp -L "$src" "$LIBS_DIR/$lname"
+    echo "  $lname <- $src ($(stat -c%s "$LIBS_DIR/$lname") bytes)"
+  else
+    echo "WARNING: $lname not found on build host — GameServer may fail under box64" >&2
+  fi
+done
+if ls "$LIBS_DIR"/*.so* >/dev/null 2>&1; then
+  ( cd "$BUILD/gstmp" && zip -q -r "$BUILD/patched-unsigned.apk" assets/gameserver/lib )
+  echo "x86_64 libs injected"
+fi
+
 # --- zipalign + sign (uber-apk-signer does both; debug keystore by default) ---
 echo "== sign =="
 java -jar "$TOOLS/uber-apk-signer.jar" \
