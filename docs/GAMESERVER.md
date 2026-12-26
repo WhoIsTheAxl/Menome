@@ -175,8 +175,21 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,264 bytes,
-  release asset id 948321280):
+  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,328 bytes,
+    release asset id 948495812):
+  - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
+    `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
+    does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
+    result in the GOT slot, instead of storing the resolver address itself.
+    GameServer is forced to Bind Now (`DF_BIND_NOW`), so its GOT had the libc
+    IFUNC resolvers (strlen, memcpy, memset, ...). A call to `strlen@plt` then
+    returned the resolved function pointer (`0x3f0318bac0`) in RAX as the
+    "length" instead of the string length; GameServer's LORD string ctor
+    computed a ~1 GB allocation size and `MallocBinned::Malloc` SIGSEGV'd at
+    `GameServer+0x1c561d6` (`MallocBinned::Malloc+0x1e6`, writing `%ax` at
+    `0x2(%rdi)`, `RDI=0x3f03189750` inside libc text). Errors during the
+    resolver run are not caught; the resolver returns to box64's exit stub.
+    **[V] for trace vs. host glibc 2.39 disassembly; [I] for real-device run.**
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now ignores `r_addend`. The x86-64 ABI defines JUMP_SLOT as
     `S`; lld/mold set `r_addend` to the PLT stub offset. Adding it made libc's
@@ -247,12 +260,16 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     emulated libc (GOT redirect is bypassed). **[V] build exit 0; [V] trap fired
     on device (see §8.1).**
   - `PltResolver64` now saves and restores the full argument register set
-    (RDI, RSI, RDX, RCX, R8–R11 and YMM0–7) across an IFUNC resolver call. The
-    resolver runs in the same emu as the simulated call, and `RunFunction` only
-    restored RDI/RSI; RDX was clobbered. On the Dec 27 run `memcpy(dst,"DEBUG",5)`
-    entered libc's AVX non-temporal path with a garbage RDX (~0x17da80) and
-    SIGSEGV'd at libc+0x189397 (`vmovntdq %ymm14,0x3040(%rdi)` writing past the
-    1 MB heap arena). **[V] for the crash trace and register state; [I] for real-device run.**
+    (RDI, RSI, RDX, RCX, R8–R11 and all 16 YMM/XMM slots) across an IFUNC
+    resolver call. The resolver runs in the same emu as the simulated call, and
+    `RunFunction` only restored RDI/RSI; RDX was clobbered. On the Dec 27 run
+    `memcpy(dst,"DEBUG",5)` entered libc's AVX non-temporal path with a garbage
+    RDX (~0x17da80) and SIGSEGV'd at libc+0x189397 (`vmovntdq %ymm14,0x3040(%rdi)`
+    writing past the 1 MB heap arena). All 16 entries are saved because in
+    split mode (`ymm256` overlays separate `xmm[16]+ymm[16]`) saving only 0–7
+    restores just the low halves. **[V] for the crash trace and register state;
+    [V] for the fix working on device (next crash is the Bind-Now IFUNC bug
+    above, see §8.4).**
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
@@ -370,7 +387,34 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   non-temporal loop and overran the 1 MB `malloc` arena.
   Fixed in `PltResolver64`: save/restore RDX, RCX, R8–R11 and YMM0–7 around
   `RunFunction`. Rebuilt box64 = asset 948321280. **[V] for trace vs. host
-  glibc 2.39 disassembly; [I] for device run of the fix.**
+  glibc 2.39 disassembly; [V] for device run of the fix (§8.4).**
+
+## 8.4 Real-device run of asset 948321280 (HUAWEI ART-L28, Dec 27 2026)
+
+- **Map load still works and the memcpy IFUNC crash is gone.** `client.log`
+  shows `onDownloadMapSuccess`; no map error. GameServer no longer crashes at
+  libc+0x189397. **[V]**
+- **New crash: SIGSEGV in `MallocBinned::Malloc` from a Bind-Now IFUNC GOT
+  slot.** `box64.log` ends at `SIGSEGV` at `GameServer+0x1c561d6`
+  (`_ZN4LORD12MallocBinned6MallocEmj+0x1e6`, `mov %ax,0x2(%rdi)`), accessing
+  `0x3f03189752` (libc text, write). Registers: `RBP=0x7c07800480` (valid
+  `MallocBinned` object, `0x88(%rbp)=0x8002` set by `CreateBinnedMalloc`),
+  `R13=0x3f0318bfe0` (allocation size), `RDI=0x3f03189750`, `RAX=0x8002`.
+  Sequence: GameServer's `Init[1]` builds LORD strings (`std::string` with
+  `LORD::SA` allocator); its ctor calls `strlen@plt`, then
+  `MallocBinnedMgr::Malloc(strlen+0x19, 0)`. Because GameServer is forced to
+  Bind Now, box64's eager relocation wrote the **IFUNC resolver** address
+  (`libc+0xb4da0`) into GameServer's GOT slot for `strlen` instead of
+  evaluating it. `strlen@plt` therefore ran the resolver, which returned the
+  resolved `strlen` implementation pointer `0x3f0318bac0` in RAX. The ctor
+  treated it as the length: `0x3f0318bac0 + 0x1000 - 0xaf9 = 0x3f0318bfc7`,
+  plus `0x19` = `0x3f0318bfe0`, the size seen in `MallocBinned::Malloc`. The
+  earlier failed `mmap(0, 0x3f0318e000)` / `0x3f031ae000` lines are glibc
+  `malloc` refusing that huge request from `memalign`.
+  Fixed in `RelocateElfRELA`: eager `R_X86_64_JUMP_SLOT` for `STT_GNU_IFUNC`
+  now calls the resolver with `EmuCall` and stores `R_RAX`. Rebuilt box64 =
+  asset 948495812. **[V] for trace vs. host glibc 2.39 and GameServer
+  disassembly; [I] for real-device run of the fix.**
 
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
