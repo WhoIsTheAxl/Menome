@@ -32,6 +32,7 @@ jobs:
 
       - name: Build patched + signed APK
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_APK: ${{ github.workspace }}/base.apk
         run: |
           chmod +x scripts/build_signed_apk.sh

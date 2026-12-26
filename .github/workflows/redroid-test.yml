@@ -33,6 +33,7 @@ jobs:
 
       - name: Build patched + signed APK
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_APK: ${{ github.workspace }}/base.apk
           OUT_DIR: ${{ github.workspace }}/dist
         run: |
