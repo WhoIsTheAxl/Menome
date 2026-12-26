@@ -80,6 +80,7 @@ jobs:
             adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
             if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
               echo "Android booted after ${i} attempts"
+              adb -s 127.0.0.1:5555 logcat -G 16M >/dev/null 2>&1 || true
               exit 0
             fi
             sleep 5
@@ -115,8 +116,16 @@ jobs:
             http://127.0.0.1:18080/localapi/diagnostics/maps -o maps.json || true
           curl -sS --retry 10 --retry-delay 5 --max-time 30 \
             http://127.0.0.1:18080/localapi/diagnostics/gs -o gs.json || true
+          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+            "http://127.0.0.1:18080/localapi/diagnostics/logs?n=4000" -o logs.json || true
+          mkdir -p gslogs
+          adb -s 127.0.0.1:5555 shell 'ls -la /storage/emulated/0/SandBoxOL/BlockMan/config/ 2>/dev/null' > gslogs/ls.txt || true
+          adb -s 127.0.0.1:5555 shell 'tar -cf - -C /storage/emulated/0/SandBoxOL/BlockMan/config . 2>/dev/null' > gslogs/config.tar || true
+          adb -s 127.0.0.1:5555 shell 'ps -A 2>/dev/null | grep -i "sandboxol\|box64\|gameserver\|EntryThread"' > gslogs/ps.txt || true
           echo "=== maps.json ==="; cat maps.json 2>/dev/null || true; echo
           echo "=== gs.json ==="; cat gs.json 2>/dev/null || true; echo
+          echo "=== config dir ==="; cat gslogs/ls.txt 2>/dev/null || true; echo
+          echo "=== ps ==="; cat gslogs/ps.txt 2>/dev/null || true; echo
 
       - name: Capture logcat (always)
         if: always()
@@ -144,6 +153,8 @@ jobs:
             maps.json
             gs.json
             health.json
+            logs.json
+            gslogs/
           retention-days: 3
 
       - name: Smoke-test assertions

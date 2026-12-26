@@ -219,6 +219,7 @@ public final class GameServerManager {
                 // bundle is verified sound by a successful interpreter run.
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
+                pb.environment().put("BOX64_SHOWBT", "1");
                 // Reset per-launch lifecycle state.
                 sExited = false;
                 sExitCode = 0;
