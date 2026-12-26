@@ -160,7 +160,13 @@ jobs:
             if adb -s 127.0.0.1:5555 shell 'grep -E "SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' | grep -q .; then
               RESULT=crash; break
             fi
-            # RakNet listen port 31108 = 0x7984, TCP state 0A = LISTEN.
+            # RakNet listen port 31108 = 0x7984. The engine uses RakNet over UDP,
+            # so check the UDP socket tables (TCP would never show it). Any
+            # matching line means the port is bound.
+            if adb -s 127.0.0.1:5555 shell 'cat /proc/net/udp /proc/net/udp6 2>/dev/null' | grep -qi ':7984'; then
+              RESULT=listening; break
+            fi
+            # Fallback: some kernels expose it only via TCP (defensive).
             if adb -s 127.0.0.1:5555 shell 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' | grep -qiE ':7984 [0-9A-F:]+ 0A '; then
               RESULT=listening; break
             fi
@@ -196,7 +202,7 @@ jobs:
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' > gslogs/box64.log || true
           adb -s 127.0.0.1:5555 shell 'for f in /data/user/0/com.sandboxol.blockymods/files/log/game.log /data/user/0/com.sandboxol.blockymods/files/log/app.log; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/applogs.txt || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/game.log 2>/dev/null' > gslogs/game.log || true
-          adb -s 127.0.0.1:5555 shell 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' > gslogs/netstat.txt || true
+          adb -s 127.0.0.1:5555 shell 'echo "=== /proc/net/tcp ==="; cat /proc/net/tcp 2>/dev/null; echo "=== /proc/net/tcp6 ==="; cat /proc/net/tcp6 2>/dev/null; echo "=== /proc/net/udp ==="; cat /proc/net/udp 2>/dev/null; echo "=== /proc/net/udp6 ==="; cat /proc/net/udp6 2>/dev/null' > gslogs/netstat.txt || true
           adb -s 127.0.0.1:5555 shell 'ps -A 2>/dev/null | grep -i "sandboxol\|box64\|gameserver\|EntryThread"' > gslogs/ps.txt || true
           echo "=== server.log (tail) ==="; tail -40 gslogs/server.log 2>/dev/null || true
           echo "=== lordlog.txt (tail) ==="; tail -40 gslogs/lordlog.txt 2>/dev/null || true
