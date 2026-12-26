@@ -1,14 +1,27 @@
 name: redroid-smoke
-# Boots a Redroid (Android-in-Docker) instance on the GitHub runner, installs
-# the freshly built Menome APK, launches it, and verifies the embedded local
-# API server comes up without a crash. Runs on every push to main (and on
-# manual dispatch). Keeps a single build artifact (retention 1 day) so the
-# repo does not bloat.
+# Boots Redroid (Android-in-Docker) on GitHub runners, installs the freshly
+# built Menome APK, launches it, and verifies the embedded local API server
+# comes up and the on-device GameServer (x86_64 through box64) reaches its
+# RakNet listen port (31108) without a crash. Runs on every push to main (and
+# on manual dispatch). Keeps short-lived artifacts (1-3 days).
+#
+# Matrix:
+#   x64   — ubuntu-24.04 + redroid amd64 image. The APK's arm64 libbox64.so
+#            runs through Redroid's native bridge (slow: ~3 min to the old
+#            Bind-Now IFUNC crash). Good for reproducing device crashes.
+#   arm64 — ubuntu-24.04-arm + redroid arm64 image (native arm64, fast). This
+#            is the real target. Marked experimental until the runner's kernel
+#            proves binder_linux works reliably.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      wait_seconds:
+        description: "Max seconds to wait for GameServer port 31108"
+        required: false
+        default: "1200"
 
 permissions:
   contents: read
@@ -50,8 +63,21 @@ jobs:
 
   redroid-smoke:
     needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            runner: ubuntu-24.04
+            image: redroid/redroid:11.0.0-latest
+            experimental: false
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            image: redroid/redroid:11.0.0-latest
+            experimental: true
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 90
     steps:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
@@ -63,15 +89,16 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq android-tools-adb
-          sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || true
+          (sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true)
           ls -l /dev/binder* || true
 
       - name: Start Redroid
         run: |
           docker run -d --name redroid --privileged -p 5555:5555 \
-            redroid/redroid:11.0.0-latest
+            ${{ matrix.image }}
           # give the container a moment to expose adb
           sleep 10
+          docker logs redroid 2>&1 | tail -20 || true
 
       - name: Wait for Android boot
         run: |
@@ -80,7 +107,7 @@ jobs:
             adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
             if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
               echo "Android booted after ${i} attempts"
-              adb -s 127.0.0.1:5555 logcat -G 16M >/dev/null 2>&1 || true
+              adb -s 127.0.0.1:5555 shell logcat -G 16M >/dev/null 2>&1 || true
               exit 0
             fi
             sleep 5
@@ -96,50 +123,90 @@ jobs:
       - name: Launch app + wait for local API
         run: |
           adb -s 127.0.0.1:5555 shell am start -W -n com.sandboxol.blockymods/com.sandboxol.blockymods.view.activity.start.StartActivity
-          # Allow time for the embedded server to boot + stage/download the
-          # runtime bundle and the 47 MB maps pack.
-          sleep 180
-
-      - name: Expose local API to the runner
-        run: |
           adb -s 127.0.0.1:5555 forward tcp:18080 tcp:18080
-          for i in $(seq 1 30); do
+          ok=0
+          for i in $(seq 1 60); do
             if curl -sS --max-time 5 http://127.0.0.1:18080/health >/tmp/health.json 2>/dev/null; then
-              echo "local API reachable"; cat /tmp/health.json; echo; break
+              echo "local API reachable after ${i} attempts"
+              cat /tmp/health.json; echo
+              ok=1; break
             fi
             sleep 5
           done
+          if [ "$ok" != "1" ]; then
+            echo "FATAL: local API never came up"
+            adb -s 127.0.0.1:5555 logcat -d | grep -i "LocalAPI" | tail -60 || true
+            exit 1
+          fi
 
-      - name: Query BedWars/maps diagnostics
+      - name: Wait for GameServer to listen on 31108 (or crash)
+        env:
+          WAIT_SECONDS: ${{ github.event.inputs.wait_seconds || '1200' }}
         run: |
-          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+          set +e
+          RESULT=timeout
+          START=$(date +%s)
+          while :; do
+            NOW=$(date +%s)
+            if [ $((NOW - START)) -ge "$WAIT_SECONDS" ]; then
+              RESULT=timeout; break
+            fi
+            GS=$(curl -sS --max-time 5 http://127.0.0.1:18080/localapi/diagnostics/gs 2>/dev/null)
+            echo "$(date -u +%H:%M:%S) $GS"
+            if echo "$GS" | grep -q '"hasExited":true'; then
+              RESULT=exited; break
+            fi
+            # A box64 crash marker in the trace file (flushed per write).
+            if adb -s 127.0.0.1:5555 shell 'grep -E "SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' | grep -q .; then
+              RESULT=crash; break
+            fi
+            # RakNet listen port 31108 = 0x7984, TCP state 0A = LISTEN.
+            if adb -s 127.0.0.1:5555 shell 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' | grep -qiE ':7984 [0-9A-F:]+ 0A '; then
+              RESULT=listening; break
+            fi
+            sleep 10
+          done
+          echo "RESULT=$RESULT" | tee wait_result.txt
+          # If it started listening, give it a moment and confirm it stays up.
+          if [ "$RESULT" = "listening" ]; then
+            sleep 15
+            curl -sS --max-time 5 http://127.0.0.1:18080/localapi/diagnostics/gs -o gs_after_listen.json || true
+            cat gs_after_listen.json; echo
+          fi
+
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          set +e
+          curl -sS --retry 5 --retry-delay 3 --max-time 30 \
             http://127.0.0.1:18080/localapi/diagnostics/maps -o maps.json || true
-          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+          curl -sS --retry 5 --retry-delay 3 --max-time 30 \
             http://127.0.0.1:18080/localapi/diagnostics/gs -o gs.json || true
-          curl -sS --retry 10 --retry-delay 5 --max-time 30 \
+          curl -sS --retry 5 --retry-delay 3 --max-time 30 \
             "http://127.0.0.1:18080/localapi/diagnostics/logs?n=4000" -o logs.json || true
           mkdir -p gslogs
           adb -s 127.0.0.1:5555 shell 'ls -la /storage/emulated/0/SandBoxOL/BlockMan/config/ 2>/dev/null' > gslogs/ls.txt || true
           adb -s 127.0.0.1:5555 shell 'tar -cf - -C /storage/emulated/0/SandBoxOL/BlockMan/config . 2>/dev/null' > gslogs/config.tar || true
-          # Explicitly pull the engine's LordLog (server.log) plus any rotated
-          # LordLog_*.txt so the crash site is readable without unpacking the
-          # tar. Best-effort: missing files just leave empty captures.
+          # Explicitly pull the key logs so the crash site is readable without
+          # unpacking the tar. Best-effort: missing files leave empty captures.
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/server.log 2>/dev/null' > gslogs/server.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/client.log 2>/dev/null' > gslogs/client.log || true
           adb -s 127.0.0.1:5555 shell 'for f in /storage/emulated/0/SandBoxOL/BlockMan/config/LordLog*.txt; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/lordlog.txt || true
           # box64 trace file (BOX64_TRACE_FILE) — primary crash diagnostic.
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' > gslogs/box64.log || true
-          # L-level logs live under the app's files/log dir; pull the key ones.
           adb -s 127.0.0.1:5555 shell 'for f in /data/user/0/com.sandboxol.blockymods/files/log/game.log /data/user/0/com.sandboxol.blockymods/files/log/app.log; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/applogs.txt || true
-          # box64 verbose output is mirrored into the app's game.log; pull it too.
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/game.log 2>/dev/null' > gslogs/game.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' > gslogs/netstat.txt || true
           adb -s 127.0.0.1:5555 shell 'ps -A 2>/dev/null | grep -i "sandboxol\|box64\|gameserver\|EntryThread"' > gslogs/ps.txt || true
           echo "=== server.log (tail) ==="; tail -40 gslogs/server.log 2>/dev/null || true
           echo "=== lordlog.txt (tail) ==="; tail -40 gslogs/lordlog.txt 2>/dev/null || true
+          echo "=== client.log (tail) ==="; tail -40 gslogs/client.log 2>/dev/null || true
           echo "=== game.log (tail) ==="; tail -40 gslogs/game.log 2>/dev/null || true
           echo "=== box64.log (size) ==="; wc -c gslogs/box64.log 2>/dev/null || true
-          echo "=== box64.log (head) ==="; head -40 gslogs/box64.log 2>/dev/null || true
-          echo "=== box64.log (tail) ==="; tail -60 gslogs/box64.log 2>/dev/null || true
-          echo "=== box64 crash markers ==="; grep -i "dying with the signal\|Emit Signal\|Unhandled signal\|sigsegv\|glibcxx\|eh_pool\|SIGSEGV" gslogs/box64.log 2>/dev/null | head -40 || true
+          echo "=== box64.log (head) ==="; head -12 gslogs/box64.log 2>/dev/null || true
+          echo "=== box64.log (tail) ==="; tail -80 gslogs/box64.log 2>/dev/null || true
+          echo "=== box64 crash markers ==="; grep -iE "dying with the signal|Emit Signal|Unhandled signal|sigsegv|Out of memory|SIGSEGV" gslogs/box64.log 2>/dev/null | head -40 || true
+          echo "=== client match markers ==="; grep -iE "onDownloadMapSuccess|begin to connect to game server|initGame|emConnectFailed|connectServer" gslogs/client.log 2>/dev/null | tail -20 || true
           echo "=== maps.json ==="; cat maps.json 2>/dev/null || true; echo
           echo "=== gs.json ==="; cat gs.json 2>/dev/null || true; echo
           echo "=== config dir ==="; cat gslogs/ls.txt 2>/dev/null || true; echo
@@ -153,12 +220,14 @@ jobs:
           grep -i "LocalAPI" logcat.txt | tail -60 || true
           echo "=== FATAL exceptions ==="
           grep -i "FATAL EXCEPTION" logcat.txt || true
+          echo "=== gs lines ==="
+          grep -iE "gs: launched|gs: process exited|box64 reported" logcat.txt | tail -20 || true
 
       - name: Upload logcat artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: redroid-logcat
+          name: redroid-logcat-${{ matrix.name }}
           path: logcat.txt
           retention-days: 3
 
@@ -166,31 +235,34 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: redroid-diagnostics
+          name: redroid-diagnostics-${{ matrix.name }}
           path: |
             maps.json
             gs.json
             health.json
             logs.json
+            wait_result.txt
+            gs_after_listen.json
             gslogs/
           retention-days: 3
 
       - name: Smoke-test assertions
         run: |
+          echo "matrix=${{ matrix.name }} wait=$(cat wait_result.txt 2>/dev/null || echo missing)"
           if grep -qi "FATAL EXCEPTION" logcat.txt; then
             echo "FAIL: app crashed"; exit 1
-          fi
-          if ! grep -qi "local api is UP\|localapi.*UP\|boot: local api is UP" logcat.txt; then
-            echo "WARN: 'local api is UP' marker not found in logcat (may be logged to file only)"
           fi
           if grep -qi "MAP_LOOKUP_MISS" logcat.txt; then
             echo "FAIL: map lookup miss detected"; exit 1
           fi
-          if ! grep -qi "skins: catalog seeded\|skins: catalog loaded" logcat.txt; then
-            echo "WARN: skins catalog seed/load marker not found"
+          if grep -qiE "SIGSEGV|dying with the signal|Emit Signal" gslogs/box64.log 2>/dev/null; then
+            echo "FAIL: box64 reported a crash (box64.log)"; exit 1
+          fi
+          if grep -q "Out of memory (12)" gslogs/box64.log 2>/dev/null; then
+            echo "FAIL: huge mmap ENOMEM signature in box64.log (Bind-Now IFUNC bug)"; exit 1
           fi
           python3 - <<'PY'
-          import json, sys
+          import json, sys, os
           try:
               m = json.load(open('maps.json'))
           except Exception as e:
@@ -212,8 +284,19 @@ jobs:
           if not g.get('alive'):
               print('FAIL: GameServer not alive (mode=%s exitReason=%s)' %
                     (g.get('box64Mode'), g.get('exitReason'))); sys.exit(1)
+          if g.get('hasExited') or g.get('exitReason') not in (None, 'running'):
+              print('FAIL: GameServer exited (reason=%s)' % g.get('exitReason')); sys.exit(1)
+          result = open('wait_result.txt').read().strip().split('=', 1)[-1] if os.path.exists('wait_result.txt') else ''
+          if result != 'listening':
+              print('FAIL: GameServer did not listen on port 31108 (wait_result=%s)' % result); sys.exit(1)
+          try:
+              after = json.load(open('gs_after_listen.json'))
+              if not after.get('alive'):
+                  print('FAIL: GameServer died right after listening'); sys.exit(1)
+          except Exception as e:
+              print('FAIL: no gs_after_listen.json:', e); sys.exit(1)
           PY
-          echo "Smoke test completed without crash"
+          echo "Smoke test completed without crash (GameServer listening)"
 
       - name: Teardown Redroid
         if: always()

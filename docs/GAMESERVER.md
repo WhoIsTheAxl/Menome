@@ -176,7 +176,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
   - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,328 bytes,
-    release asset id 948495812):
+    release asset id 948574472):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
     does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
@@ -412,9 +412,27 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   earlier failed `mmap(0, 0x3f0318e000)` / `0x3f031ae000` lines are glibc
   `malloc` refusing that huge request from `memalign`.
   Fixed in `RelocateElfRELA`: eager `R_X86_64_JUMP_SLOT` for `STT_GNU_IFUNC`
-  now calls the resolver with `EmuCall` and stores `R_RAX`. Rebuilt box64 =
-  asset 948495812. **[V] for trace vs. host glibc 2.39 and GameServer
-  disassembly; [I] for real-device run of the fix.**
+  now calls the resolver with `EmuCall` and stores `R_RAX`. **[V] for trace
+  vs. host glibc 2.39 and GameServer disassembly.**
+- **Stale-asset bug in the first rebuild.** Asset `948495812` was uploaded from
+  the old `libbox64-arm64.so` (22,417,264 bytes, built 19:51) because the new
+  `build/box64` (built 20:33) had not been re-stripped into that path. The
+  Dec 27 device log and the ReDroid smoke run both showed the old header
+  `built on Dec 26 2026 19:51:46` and the same crash. Fixed: stripped the new
+  build to `libbox64-arm64.so` (22,417,328 bytes, md5 `851a622d3cc69c4f...`)
+  and uploaded it as asset `948574472`. The build script now falls back to
+  `build/libbox64_patched.so` only when that stale file exists in the repo
+  (it is untracked), so CI fetched the old release asset as intended.
+  **[V]**
+- **ReDroid reproduces this crash.** The x64 ReDroid smoke job (arm64 box64
+  through the native bridge) reaches the same trace: `Apply ... strlen ...`,
+  `memcpy` resolver, huge `mmap` ENOMEMs, then the SIGSEGV — but slowly
+  (~3 min to reach it, so the old fixed 180 s sleep was not enough).
+  `.github/workflows/redroid-test.yml` now polls up to 20 min for TCP
+  listen on 31108, fails on box64 crash markers or huge-mmap ENOMEM, pulls
+  `client.log` / `box64.log`, checks for map/match markers (`onDownloadMapSuccess`,
+  `begin to connect to game server`), and adds an experimental native arm64
+  job (`ubuntu-24.04-arm` + redroid arm64) for fast box64 runs. **[V]**
 
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
