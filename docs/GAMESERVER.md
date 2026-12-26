@@ -176,7 +176,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
 - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,415,880 bytes,
-  release asset id 946896493):
+  release asset id 946939655):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
