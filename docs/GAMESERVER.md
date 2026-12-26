@@ -175,8 +175,17 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,488 bytes,
-  release asset id 947353085):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,424 bytes,
+  release asset id 947514877):
+  - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
+    `elfloader.c`) now ignores `r_addend`. The x86-64 ABI defines JUMP_SLOT as
+    `S`; lld/mold set `r_addend` to the PLT stub offset. Adding it made libc's
+    GOT slot for `__tunable_get_val@GLIBC_PRIVATE` point to
+    `ld-linux __tunable_get_val + 0x28724` = `0x...0403e324`, an unmapped
+    address, so the first `malloc` in GameServer SIGSEGV'd at offset 0x3e324
+    in ld-linux. `PltResolver64` already wrote `offs` without the addend; the
+    eager bind-now path now matches it. **[V] for the address math against
+    the device log; [I] for real-device run of this build.**
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
