@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,415,880 bytes,
-  release asset id 946939655):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,176 bytes,
+  release asset id 947216696):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -214,13 +214,14 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     (first malloc) called `_dl_addr(ptmalloc_init, &di, &l, NULL)` to check
     libc's namespace; the emulated `_dl_addr` dereferenced uninitialized
     ld-linux data and SIGSEGV'd at offset 0x3e324 in ld-linux.
-  - box64's emulated-ld-linux `__tunable_get_val`, `__tunable_is_initialized`
-    and `__tunable_get_default` are redirected (EmuLib_GetGlobal) to no-ops
-    that leave the caller's value at 0, because glibc 2.39's malloc init
-    (tcache_key_initialize) and TUNABLE_GET callers invoked
-    `__tunable_get_val` in ld-linux, which dereferenced ld-linux's
-    uninitialized tunable list and SIGSEGV'd at offset 0x3e324. box64 never
-    runs ld-linux's tunable init; tunables are not honored under box64.
+  - box64 patches ld-linux's `__tunable_get_val`, `__tunable_is_initialized`
+    and `__tunable_get_default` in place during `FinalizeLibrary` to no-ops
+    (mov [rsi],0; ret / mov eax,1; ret), because the earlier EmuLib_GetGlobal
+    redirect proved unreliable on real devices (the bridge was never invoked).
+    glibc 2.39's malloc init (tcache_key_initialize) and TUNABLE_GET callers
+    invoked `__tunable_get_val` in ld-linux, which dereferenced ld-linux's
+    uninitialized tunable list. box64 never runs ld-linux's tunable init;
+    tunables are not honored under box64.
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
