@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,412,920 bytes,
-  release asset id 943968870):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,080 bytes,
+  release asset id 944838672):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -184,6 +184,20 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     which used to emit a fatal SIGSEGV (code 0xecec).
   - box64 is patched to report `AT_SECURE=0` so emulated glibc's `secure_getenv`
     works and reads `GLIBCXX_TUNABLES`.
+  - box64 forces `AT_UID==AT_EUID` and `AT_GID==AT_EGID` in auxv, so emulated
+    glibc's `__libc_enable_secure` stays 0 on devices where real uid !=
+    effective uid (which otherwise made `secure_getenv` return NULL and ignored
+    `GLIBCXX_TUNABLES`).
+  - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
+    so box64 runs the elf init array + main directly instead of emulated
+    glibc's `__libc_start_main`.
+  - box64's emulated-libc `__libc_start_main` resolution is redirected to box64's
+    own `my___libc_start_main` wrapper (EmuLib_GetGlobal), so the main ELF's
+    bind-now `__libc_start_main` relocation resolves to the wrapper. Emulated
+    glibc's `__libc_start_main` assumed a real ld-linux set up the link map
+    (`_ns_loaded`) and crashed at `__libc_start_main+0x95` (accessing 0xa0,
+    RDI=0) on real devices; the wrapper runs the elf init array and main
+    directly.
   - `GameServerManager` forces `GLIBCXX_TUNABLES="glibcxx.eh_pool.obj_count=0"`
     so libstdc++.so.6 disables the emergency EH pool (plain malloc path), which
     avoids the SIGSEGV in pool init on real devices.
