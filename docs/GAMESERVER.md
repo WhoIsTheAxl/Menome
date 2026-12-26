@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,864 bytes,
-  release asset id 945654280):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,415,128 bytes,
+  release asset id 945872055):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -209,6 +209,12 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     checking `mprotect`'s return value; an unguarded store SIGSEGV'd at
     `libbox64.so+0x82e5ac` (x64pc=0x0) on the previous build. Lookup tries the
     versioned symbol first, then the unversioned one.
+  - box64's emulated-ld-linux `_dl_addr` is redirected (EmuLib_GetGlobal) to a
+    no-op `my__dl_addr` that returns 0, because glibc's ptmalloc_init (first
+    malloc) called `_dl_addr(ptmalloc_init, &di, &l, NULL)` to check libc's
+    namespace; the emulated `_dl_addr` dereferenced uninitialized ld-linux data
+    and SIGSEGV'd at offset 0x3e324 in ld-linux even after `__libc_enable_secure`
+    was forced to 0. Returning 0 makes ptmalloc_init skip the namespace check.
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
