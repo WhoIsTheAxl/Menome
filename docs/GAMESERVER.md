@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,418,736 bytes,
-    release asset id 948863123):
+  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,419,120 bytes,
+    release asset id 948878872):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
     does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
@@ -447,7 +447,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   _rtld_global_ro->_dl_tls_static_size` (0x2c8). Box64 never runs ld-linux's
   startup, so `_rtld_global_ro`'s runtime-initialized fields stay 0 and the
   division faults. **[V]**
-- **Fixes in asset 948863123** (22,418,736 bytes, md5 `be7b5641...`):
+- **Fixes in asset 948878872** (22,419,120 bytes, md5 `eb1b7a96...`):
   - `FinalizeLibrary` now initializes `_rtld_global_ro` in emulated ld-linux
     (`_dl_pagesize` = host page size, `_dl_tls_static_size` = 1024,
     `_dl_tls_static_align` = 64, `_dl_tls_static_surplus` = 0), guarded by
