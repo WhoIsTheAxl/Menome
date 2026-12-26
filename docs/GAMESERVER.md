@@ -176,7 +176,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
 - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,072 bytes,
-  release asset id 948046437):
+  release asset id 948212754):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now ignores `r_addend`. The x86-64 ABI defines JUMP_SLOT as
     `S`; lld/mold set `r_addend` to the PLT stub offset. Adding it made libc's
@@ -226,12 +226,16 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     redirect proved unreliable on real devices, so the in-place patch is used.
   - box64 patches ld-linux's `__tunable_get_val`, `__tunable_is_initialized`
     and `__tunable_get_default` in place during `FinalizeLibrary` to no-ops
-    (mov [rsi],0; ret / mov eax,1; ret), because the earlier EmuLib_GetGlobal
-    redirect proved unreliable on real devices (the bridge was never invoked).
-    glibc 2.39's malloc init (tcache_key_initialize) and TUNABLE_GET callers
-    invoked `__tunable_get_val` in ld-linux, which dereferenced ld-linux's
-    uninitialized tunable list. box64 never runs ld-linux's tunable init;
-    tunables are not honored under box64.
+    (mov dword [rsi],0; ret / mov eax,1; ret), because the earlier
+    EmuLib_GetGlobal redirect proved unreliable on real devices (the bridge was
+    never invoked). glibc 2.39's malloc init (tcache_key_initialize) and
+    TUNABLE_GET callers invoked `__tunable_get_val` in ld-linux, which
+    dereferenced ld-linux's uninitialized tunable list. box64 never runs
+    ld-linux's tunable init; tunables are not honored under box64. The store is
+    4 bytes, not 8: glibc callers pass an `int` local (`lea -0x2c(%rbp),%rsi`)
+    right below the stack canary at `-0x28(%rbp)`; an 8-byte store overwrote
+    the low 4 bytes of the canary and made every caller abort in
+    `__stack_chk_fail` (see §8.1).
   - **Diagnostic:** emulated libc's `__stack_chk_fail` is patched in place
     during `FinalizeLibrary` (16 bytes: `mov rsi,[rsp]; mov rdx,rax; mov
     eax,39; syscall; ud2`). A canary failure then makes a `getpid` syscall that
@@ -240,8 +244,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     `%fs:0x28`. Needed because the `EmuLib_GetGlobal` bridge redirect proved
     unreliable on device: the Dec 27 run with asset 947827696 logged no `Stack
     is corrupted`: the failing check is a direct `call __stack_chk_fail` inside
-    emulated libc (GOT redirect is bypassed). **[V] build exit 0; [I] device
-    run.**
+    emulated libc (GOT redirect is bypassed). **[V] build exit 0; [V] trap fired
+    on device (see §8.1).**
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
@@ -310,6 +314,36 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
 - `mapExistsAndValid root dir is missing : /storage/emulated/0/SandBoxOL/BlockMan/map/`
   is expected on first run (no map downloaded yet); the download creates the
   directory. **[I]**
+
+## 8.2 Real-device run of asset 948046437 (HUAWEI ART-L28, Dec 27 2026)
+
+- **Diagnostic trap fired and found the canary culprit.** `box64.log` has
+  `Emit Signal 4 at IP=.../libc.so.6/__stack_chk_fail + 0xe`,
+  `Calling syscall 0x27 (39) 0x12 0x3f0312aa25 0xffffffff6eceb800`,
+  `FSBASE=0x78fa5ae540`. Caller `libc+0x12aa25` is the return after the canary
+  check in libc's `set_vma_name` (prologue stores `%fs:0x28` at `-0x28(%rbp)`,
+  TUNABLE_GET passes `lea -0x2c(%rbp)` as `valp`). `<rdx>` is
+  `-(canary & 0xffffffff)` with canary low 32 bits `0x91314800`: the 8-byte
+  tunable no-op store `mov qword [rsi],0` zeroed the low 4 bytes of the
+  canary. The same store also explained the earlier `ptmalloc_init` abort.
+  Fixed: the tunable patch now stores 4 bytes (`C7 06 00 00 00 00 C3`), and
+  the `my__tunable_get_val` fallback also writes 4 bytes. **[V] for the trap
+  output and disassembly against host glibc 2.39; [I] for device run of the
+  fix.**
+- **GameServer exit 132 (`triggered SIGILL`) is the diagnostic trap, as
+  designed.** The process got past the first `malloc`.
+- **"Failed to load map resources" returned: HEAD was not routed.** `client.log`
+  shows `mapExistsAndValid ... mapRootPath:/storage/emulated/0/SandboxOL/BlockMan/map/`,
+  then `MapManager::afterSavedToStorage, checksums.md5 error` (`checksum failed:
+  file does not exist: config.yml`) and `CGame::onDownloadMapFailure`. Local API
+  log shows `UNMAPPED HEAD /sandbox/games/maps/m1008_2.1700000000000.zip ->
+  generic ok` (35-byte JSON), then
+  `HttpDownloader, support range, downloadByRange, m_contentLength:35`,
+  `start thread[0], 0-34`: the engine probes HEAD for Content-Length, got 35
+  from the generic envelope, and downloaded only 35 bytes. `LocalHttpd` now
+  routes HEAD for `/sandbox/...` assets to `serveAsset`, returns
+  `Accept-Ranges: bytes` and supports ranged GET (`206` + `Content-Range`), and
+  serves the full size on HEAD. **[V] for the log sequence; [I] for device run.**
 
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 

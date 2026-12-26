@@ -182,12 +182,16 @@ public class LocalHttpd extends NanoHTTPD {
 
         // Official map/skin-resource assets (MapAssets/DressRes): the engine
         // and the dress updater download zips/csv/yml from the original CDN
-        // object-key paths — served here from the local pack store.
-        if ("GET".equals(verb) && uri != null
+        // object-key paths — served here from the local pack store. HEAD is
+        // handled too: the engine probes HEAD first and uses its
+        // Content-Length to size the ranged GET. Without it the probe fell
+        // through to the generic JSON envelope (35 bytes), the download was
+        // truncated, and the map failed checksum verification.
+        if (("GET".equals(verb) || "HEAD".equals(verb)) && uri != null
                 && (uri.startsWith("/sandbox/games/maps/")
                     || uri.startsWith("/sandbox/games/plugins/")
                     || uri.startsWith("/sandbox/dresses/dress-resources/"))) {
-            return serveAsset(uri);
+            return serveAsset(session, uri);
         }
 
         final byte[] rawBody = readBody(session);
@@ -271,13 +275,14 @@ public class LocalHttpd extends NanoHTTPD {
      * the bytes on GitHub). key is the original CDN object key minus the
      * leading slash; dress-resource requests resolve to the decorate pack.
      */
-    private Response serveAsset(String uri) {
-        L.i("ASSET REQ GET " + uri);
+    private Response serveAsset(IHTTPSession session, String uri) {
+        String verb = session.getMethod().name();
+        L.i("ASSET REQ " + verb + " " + uri);
         byte[] data = uri.startsWith("/sandbox/dresses/dress-resources/")
                 ? DressRes.packBytes(store)
                 : MapAssets.fileBytes(store, uri.substring(1));
         if (data == null) {
-            L.e("ASSET MISS " + uri
+            L.e("ASSET MISS " + verb + " " + uri
                     + " -> legacy HTTP 200 JSON miss envelope; inspect maps diagnostics");
             return respond("{\"code\":0,\"message\":\"asset not available\"}");
         }
@@ -295,11 +300,53 @@ public class LocalHttpd extends NanoHTTPD {
         } else {
             mime = "application/octet-stream";
         }
-        InputStream in = new ByteArrayInputStream(data);
-        Response r = newFixedLengthResponse(Response.Status.OK, mime, in, data.length);
+        // Ranged GET: the engine asks for bytes=start-end after its HEAD probe.
+        int start = 0;
+        int end = data.length - 1;
+        boolean partial = false;
+        String range = session.getHeaders().get("range");
+        if (range != null && !"HEAD".equals(verb)) {
+            String rng = range.trim().toLowerCase(java.util.Locale.US);
+            if (rng.startsWith("bytes=")) {
+                try {
+                    String spec = rng.substring("bytes=".length());
+                    int dash = spec.indexOf('-');
+                    if (dash >= 0) {
+                        String a = spec.substring(0, dash).trim();
+                        String b = spec.substring(dash + 1).trim();
+                        int s = a.isEmpty() ? 0 : Integer.parseInt(a);
+                        int e = b.isEmpty() ? data.length - 1 : Integer.parseInt(b);
+                        if (s >= 0 && s < data.length) {
+                            if (e >= data.length) e = data.length - 1;
+                            if (e >= s) {
+                                start = s;
+                                end = e;
+                                partial = true;
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        int len = end - start + 1;
+        byte[] slice = data;
+        if (partial && (start != 0 || len != data.length)) {
+            slice = new byte[len];
+            System.arraycopy(data, start, slice, 0, len);
+        }
+        InputStream in = new ByteArrayInputStream(slice);
+        Response r = partial
+                ? newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, in, len)
+                : newFixedLengthResponse(Response.Status.OK, mime, in, len);
+        r.addHeader("Accept-Ranges", "bytes");
+        if (partial) {
+            r.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
+        }
         r.addHeader("Access-Control-Allow-Origin", "*");
         r.addHeader("Cache-Control", "max-age=86400");
-        L.i("ASSET OK " + uri + " bytes=" + data.length + " mime=" + mime);
+        L.i("ASSET OK " + verb + " " + uri + " bytes=" + len
+                + (partial ? " range=" + start + "-" + end + "/" + data.length : "")
+                + " mime=" + mime);
         return r;
     }
 
