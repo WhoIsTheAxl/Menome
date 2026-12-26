@@ -170,6 +170,7 @@ public final class GameServerManager {
                 }
                 MonitorServer.start();
                 sLogDir = resolveLogDir();
+                if (sLogDir != null) sLogDir.mkdirs();
                 writeServerConfig(cfg);
                 // dev/server/src/main.cpp has two config paths: argc==1 opens
                 // serverConfig.json and reads the capitalised production schema
@@ -415,7 +416,9 @@ public final class GameServerManager {
                 }
             }
         } catch (Throwable ignored) {}
-        return new File(String.valueOf(sBundleDir), "logs");
+        File d = new File(String.valueOf(sBundleDir), "logs");
+        d.mkdirs();
+        return d;
     }
 
     private static File[] ContextCompatExternalFiles() {

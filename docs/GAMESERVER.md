@@ -551,3 +551,17 @@ port, not a source swap.
   client/engine/source set requiring VS2022/CMake; it is not a project this repository relies on for
   rights.
 - **[I]** the arm64 binary's build path, and whether the engine accepts the runtime bundle as cut.
+
+## 9. Latest diagnosis (device run, 2026-12-27)
+
+- GameServer exits with code 159 (SIGSYS) about 2.6 s after launch.
+- `box64.log` now exists (logs dir ensured before launch). It shows one
+  unsupported syscall: `clone3` (0x1B3 / 435). glibc falls back to `clone`,
+  which box64 handles and starts a new thread. The process dies during that
+  thread's startup, so the exit is a seccomp/SIGSYS in the child path, not
+  the unsupported clone3 itself.
+- Because the process is dead, `GameServerManager.gameAddr()` returns null and
+  the dispatch handler falls back to `127.0.0.1:18080`. The client then tries
+  RakNet against the HTTP API and reports "Connection to the server failed".
+- The client log also shows the map download succeeds, so the failure is only
+  in the gameplay-server step.

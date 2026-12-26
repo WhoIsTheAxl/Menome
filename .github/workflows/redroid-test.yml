@@ -187,6 +187,33 @@ jobs:
             cat gs_after_listen.json; echo
           fi
 
+      - name: Launch game via adb taps (screenshots + coordinates)
+        if: always()
+        run: |
+          set +e
+          mkdir -p screenshots
+          ADB="adb -s 127.0.0.1:5555"
+          # Coordinates (pixels) identified from the screenshots below.
+          # Adjust these after reviewing the uploaded screenshots.
+          GAME_ELEMENT_X=${GAME_ELEMENT_X:-360}
+          GAME_ELEMENT_Y=${GAME_ELEMENT_Y:-900}
+          PLAY_BUTTON_X=${PLAY_BUTTON_X:-360}
+          PLAY_BUTTON_Y=${PLAY_BUTTON_Y:-620}
+          # Wait for the game UI to settle.
+          sleep 20
+          $ADB exec-out screencap -p > screenshots/01-home.png 2>/dev/null || true
+          echo "home screenshot: $(wc -c < screenshots/01-home.png 2>/dev/null) bytes"
+          # Tap the game element to open its hovercard/preview card.
+          $ADB shell input tap "$GAME_ELEMENT_X" "$GAME_ELEMENT_Y"
+          sleep 6
+          $ADB exec-out screencap -p > screenshots/02-hovercard.png 2>/dev/null || true
+          echo "hovercard screenshot: $(wc -c < screenshots/02-hovercard.png 2>/dev/null) bytes"
+          # Tap the play button on the hovercard/preview card.
+          $ADB shell input tap "$PLAY_BUTTON_X" "$PLAY_BUTTON_Y"
+          sleep 15
+          $ADB exec-out screencap -p > screenshots/03-launched.png 2>/dev/null || true
+          echo "launched screenshot: $(wc -c < screenshots/03-launched.png 2>/dev/null) bytes"
+
       - name: Capture diagnostics
         if: always()
         run: |
@@ -257,6 +284,7 @@ jobs:
             wait_result.txt
             gs_after_listen.json
             gslogs/
+            screenshots/
           retention-days: 3
 
       - name: Smoke-test assertions
