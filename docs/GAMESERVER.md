@@ -176,7 +176,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
   - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,968 bytes,
-    release asset id 948679140):
+    release asset id 948717915):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
     does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
@@ -447,11 +447,14 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   _rtld_global_ro->_dl_tls_static_size` (0x2c8). Box64 never runs ld-linux's
   startup, so `_rtld_global_ro`'s runtime-initialized fields stay 0 and the
   division faults. **[V]**
-- **Fixes in asset 948679140** (22,417,968 bytes, md5 `6295fb8d...`):
+- **Fixes in asset 948717915** (22,417,968 bytes, md5 `a966c914...`):
   - `FinalizeLibrary` now initializes `_rtld_global_ro` in emulated ld-linux
-    (`_dl_pagesize` = host page size, `_dl_tls_static_size` = 0,
+    (`_dl_pagesize` = host page size, `_dl_tls_static_size` = 1024,
     `_dl_tls_static_align` = 64, `_dl_tls_static_surplus` = 0), guarded by
-    `mprotect` because the struct is RELRO. **[V] build exit 0.**
+    `mprotect` because the struct is RELRO. **[V]** The first attempt left
+    `_dl_tls_static_size` = 0; glibc then aborted with `allocatestack.c:333
+    (allocate_stack): assertion failed: size != 0` (exit 134, SIGABRT in
+    main's `pthread_kill`), so the size must be nonzero. **[V]**
   - The clone syscall child (`clone_fn_syscall`) now gets its own box64 TLS
     block via `refreshTLSData` instead of pointing FS at glibc's TCB; the
     glibc TCB `self` pointer (fs:0x10) and stack/pointer guards (0x28/0x30)
