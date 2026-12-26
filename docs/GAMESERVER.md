@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,176 bytes,
-  release asset id 947216696):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,488 bytes,
+  release asset id 947353085):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -209,11 +209,12 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     checking `mprotect`'s return value; an unguarded store SIGSEGV'd at
     `libbox64.so+0x82e5ac` (x64pc=0x0) on the previous build. Lookup tries the
     versioned symbol first, then the unversioned one.
-  - box64's emulated-ld-linux `_dl_addr` is redirected (EmuLib_GetGlobal) to a
-    no-op `my__dl_addr` that returns 0, because older glibc's ptmalloc_init
-    (first malloc) called `_dl_addr(ptmalloc_init, &di, &l, NULL)` to check
-    libc's namespace; the emulated `_dl_addr` dereferenced uninitialized
-    ld-linux data and SIGSEGV'd at offset 0x3e324 in ld-linux.
+  - box64 patches ld-linux's `_dl_addr` in place during `FinalizeLibrary` to
+    `xor eax,eax; ret` (return 0), because older glibc's ptmalloc_init (first
+    malloc) called `_dl_addr(ptmalloc_init, &di, &l, NULL)` to check libc's
+    namespace; the emulated `_dl_addr` dereferenced uninitialized ld-linux data
+    and SIGSEGV'd at offset 0x3e324 in ld-linux. The earlier EmuLib_GetGlobal
+    redirect proved unreliable on real devices, so the in-place patch is used.
   - box64 patches ld-linux's `__tunable_get_val`, `__tunable_is_initialized`
     and `__tunable_get_default` in place during `FinalizeLibrary` to no-ops
     (mov [rsi],0; ret / mov eax,1; ret), because the earlier EmuLib_GetGlobal
