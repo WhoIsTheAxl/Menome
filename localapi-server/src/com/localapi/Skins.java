@@ -262,16 +262,19 @@ final class Skins {
         File img = imgDir(store);
         File pack = packFile(store);
         int expected = size();
-        int have = img.exists() ? img.listFiles().length : 0;
+        java.io.File[] imgFiles = img.exists() ? img.listFiles() : null;
+        int have = (imgFiles == null) ? 0 : imgFiles.length;
         if (have >= expected) return; // already complete
         if (!pack.exists() || pack.length() < 1024 * 1024) {
             downloadPack(pack);
         }
         if (pack.exists() && pack.length() >= 1024 * 1024) {
             img.mkdirs();
-            int before = img.exists() ? img.listFiles().length : 0;
+            java.io.File[] beforeFiles = img.exists() ? img.listFiles() : null;
+            int before = (beforeFiles == null) ? 0 : beforeFiles.length;
             extractPack(pack, img);
-            int after = img.exists() ? img.listFiles().length : 0;
+            java.io.File[] afterFiles = img.exists() ? img.listFiles() : null;
+            int after = (afterFiles == null) ? 0 : afterFiles.length;
             L.i("skins: icon pack extracted (" + before + " -> " + after
                     + " / " + expected + " icons)");
         }
