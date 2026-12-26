@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,928 bytes,
-  release asset id 945622715):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,864 bytes,
+  release asset id 945654280):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -199,15 +199,16 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     avoids its secure-mode path (which executed ld-linux data at 0x...0403e324
     and SIGSEGV'd). Emulated ld-linux's own `__libc_enable_secure` is left
     untouched.
-  - box64 also forces emulated ld-linux's own `__libc_enable_secure` to 0
-    immediately after ld-linux init (`FinalizeLibrary`), so even when the
-    redirect above is not taken, ld-linux's value is 0 and both `secure_getenv`
-    and malloc's secure-mode check see 0 (belt-and-suspenders for the
-    real-device crash at 0x...0403e324). The store is guarded by `mprotect`
-    (the ld-linux RELRO page is already read-only after `RelocateElf`),
-    writing `PROT_READ|PROT_WRITE` then restoring `PROT_READ`; an unguarded
-    store SIGSEGV'd at `libbox64.so+0x82e5ac` (x64pc=0x0) on the previous
-    build. Lookup tries the versioned symbol first, then the unversioned one.
+  - box64 also forces emulated `__libc_enable_secure` to 0 immediately after
+    init (`FinalizeLibrary`), for every emulated lib that defines it (ld-linux
+    and libc, which imports it from ld-linux), so even when the redirect above
+    is not taken, the value is 0 and both `secure_getenv` and malloc's
+    secure-mode check see 0 (belt-and-suspenders for the real-device crash at
+    0x...0403e324). The store is guarded by `mprotect` (the RELRO page may
+    already be read-only after `RelocateElf`), using the real page size and
+    checking `mprotect`'s return value; an unguarded store SIGSEGV'd at
+    `libbox64.so+0x82e5ac` (x64pc=0x0) on the previous build. Lookup tries the
+    versioned symbol first, then the unversioned one.
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
