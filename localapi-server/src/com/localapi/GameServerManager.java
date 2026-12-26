@@ -228,6 +228,11 @@ public final class GameServerManager {
                 // Interpreter mode only: dynarec mis-translates the emulated
                 // GameServer's C++ exception handling (see SHOWSEGV dump). The
                 // bundle is verified sound by a successful interpreter run.
+                // libstdc++.so.6's GLIBCXX_TUNABLES parser (glibcxx.eh_pool) crashes
+                // under box64 when the inherited env var contains an eh_pool entry
+                // pointing at an unmapped address. Force it empty so libstdc++
+                // takes its default eh_pool path (plain malloc) and stays alive.
+                pb.environment().put("GLIBCXX_TUNABLES", "");
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
