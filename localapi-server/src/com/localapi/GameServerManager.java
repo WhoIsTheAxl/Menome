@@ -213,7 +213,7 @@ public final class GameServerManager {
                 // the bundled x86_64 glibc libs to be EMULATED instead.
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
-                pb.environment().put("BOX64_LOG", "1");
+                pb.environment().put("BOX64_LOG", "2");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Interpreter mode only: dynarec mis-translates the emulated
                 // GameServer's C++ exception handling (see SHOWSEGV dump). The

@@ -121,7 +121,17 @@ jobs:
           mkdir -p gslogs
           adb -s 127.0.0.1:5555 shell 'ls -la /storage/emulated/0/SandBoxOL/BlockMan/config/ 2>/dev/null' > gslogs/ls.txt || true
           adb -s 127.0.0.1:5555 shell 'tar -cf - -C /storage/emulated/0/SandBoxOL/BlockMan/config . 2>/dev/null' > gslogs/config.tar || true
+          # Explicitly pull the engine's LordLog (server.log) plus any rotated
+          # LordLog_*.txt so the crash site is readable without unpacking the
+          # tar. Best-effort: missing files just leave empty captures.
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/server.log 2>/dev/null' > gslogs/server.log || true
+          adb -s 127.0.0.1:5555 shell 'for f in /storage/emulated/0/SandBoxOL/BlockMan/config/LordLog*.txt; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/lordlog.txt || true
+          # box64 verbose output is mirrored into the app's game.log; pull it too.
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/game.log 2>/dev/null' > gslogs/game.log || true
           adb -s 127.0.0.1:5555 shell 'ps -A 2>/dev/null | grep -i "sandboxol\|box64\|gameserver\|EntryThread"' > gslogs/ps.txt || true
+          echo "=== server.log (tail) ==="; tail -40 gslogs/server.log 2>/dev/null || true
+          echo "=== lordlog.txt (tail) ==="; tail -40 gslogs/lordlog.txt 2>/dev/null || true
+          echo "=== game.log (tail) ==="; tail -40 gslogs/game.log 2>/dev/null || true
           echo "=== maps.json ==="; cat maps.json 2>/dev/null || true; echo
           echo "=== gs.json ==="; cat gs.json 2>/dev/null || true; echo
           echo "=== config dir ==="; cat gslogs/ls.txt 2>/dev/null || true; echo
