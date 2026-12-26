@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,536 bytes,
-  release asset id 945142364):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,928 bytes,
+  release asset id 945622715):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -203,7 +203,11 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     immediately after ld-linux init (`FinalizeLibrary`), so even when the
     redirect above is not taken, ld-linux's value is 0 and both `secure_getenv`
     and malloc's secure-mode check see 0 (belt-and-suspenders for the
-    real-device crash at 0x...0403e324).
+    real-device crash at 0x...0403e324). The store is guarded by `mprotect`
+    (the ld-linux RELRO page is already read-only after `RelocateElf`),
+    writing `PROT_READ|PROT_WRITE` then restoring `PROT_READ`; an unguarded
+    store SIGSEGV'd at `libbox64.so+0x82e5ac` (x64pc=0x0) on the previous
+    build. Lookup tries the versioned symbol first, then the unversioned one.
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
