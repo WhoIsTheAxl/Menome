@@ -226,9 +226,9 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     exception handling.
   - `GameServerManager.isAlive()` returns false after box64 "dying with the signal";
     the pump marks the process dead and destroys it.
-- Verified in CI (run 51884451869, commit 1e77581): `gs.json` shows
+- Verified in CI (run 51932131719, commit f464a30): `gs.json` shows
   `alive=true`, `gameAddr=127.0.0.1:31108`, `hasExited=false`,
-  `exitReason=running`, `runtimeMs=178339`. A SIGSEGV is still logged at
+  `exitReason=running`, `runtimeMs=178739`. A SIGSEGV is still logged at
   `0x7fff0403e324` but is now non-fatal (process survives). **[V] for the CI
   smoke; [I] for monitor handshake / BedWars match start from the client.**
 
