@@ -255,6 +255,42 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   `0x7fff0403e324` but is now non-fatal (process survives). **[V] for the CI
   smoke; [I] for monitor handshake / BedWars match start from the client.**
 
+## 8.1 Real-device run of asset 947514877 (HUAWEI ART-L28, Dec 27 2026)
+
+- **JUMP_SLOT addend fix holds.** `box64.log` has no `SIGSEGV`; the process no
+  longer crashes at ld-linux `0x...0403e324`. **[V]**
+- **New GameServer exit: `SIGABRT` with stack-smash message.** The log ends at
+  `SIGABRT @0x729fdb4b00` (`x64pc=libc.so.6/pthread_kill+0x11c`) right after
+  `Calling Init[1] for GameServer @0x10102d960` (the log-level static
+  constructor: it builds `std::string("DEBUG"/"INFO"/...)`, first `malloc`, then
+  calls `RakNet::SystemAddress`/`behaviac::GenerationManager`). Just before the
+  abort, libc makes `writev(2, iov, 3)` returning 44 bytes; 44 is exactly the
+  length of glibc's `__libc_message` stack-smash line
+  (`*** stack smashing detected ***: terminated\n`, 4+23+17), so
+  `__stack_chk_fail` fired. Which function's canary failed is not yet known: the
+  GameServer's own stdout/stderr is pumped by `GameServerManager` into
+  `L.gs` (`files/log/game.log`, ring buffer); get it with
+  `GET /localapi/diagnostics/logs?n=8192` on the phone or
+  `adb logcat -d -s GS:I LocalAPI:I`. The same binary runs natively on x86_64
+  (it reaches `main` and logs; tested in the workspace with an empty CWD), so
+  the failure is box64-side. **[V] for the log sequence, message length and
+  native run; [I] for the culprit.**
+- **"Failed to load map resources" root cause found (client/localapi, not
+  GameServer).** `client.log` shows
+  `initGame: ... ip[], port[0], mapId[]` and
+  `onDownloadMapFailure ... m_mapId[], m_mapUrl[], m_mapNameReal[]`: the engine
+  never received a map. `LoadGameMapTask` asks `GET /v1/game-map` for
+  `MiniGameMap {mapName, downloadUrl}`, but `Handlers` routed that route to
+  `miniGameToken`, which returns a token object with `downloadUrl=""` and
+  `mapName` echoing the (empty) query. Fixed: new `Handlers.miniGameMap`
+  returns `mapName = entry.mapId` and `downloadUrl = MapAssets.durlFor(entry)`
+  from the same map index as dispatch (`g1046` resolves to the served BedWars
+  bundle); logs `MAP_GAME_MAP`. **[V] for the code path and empty values in the
+  log; [I] for device run of the fix.**
+- `mapExistsAndValid root dir is missing : /storage/emulated/0/SandBoxOL/BlockMan/map/`
+  is expected on first run (no map downloaded yet); the download creates the
+  directory. **[I]**
+
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
 Uploaded to the `menome-assets` release as `gameserver-runtime-g1008.tar.gz`

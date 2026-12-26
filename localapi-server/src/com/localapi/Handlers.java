@@ -90,7 +90,7 @@ final class Handlers {
         if ("appreciation".equals(name)) return appreciation(ctx, store);
         if ("miniGameToken".equals(name)) return miniGameToken(ctx, store);
         if ("followGameAuth".equals(name)) return miniGameToken(ctx, store);
-        if ("miniGameMap".equals(name)) return miniGameToken(ctx, store);
+        if ("miniGameMap".equals(name)) return miniGameMap(ctx, store);
         if ("gameResInfo".equals(name)) return gameResInfo(ctx, store);
         if ("dressCheckResource".equals(name)) return dressCheckResource(ctx, store);
         if ("dressResCheck".equals(name)) return dressResCheck(ctx, store);
@@ -992,6 +992,46 @@ final class Handlers {
         JSONObject req = new JSONObject();
         req.put(String.valueOf(u.optLong("userId")), t.optString("requestId"));
         out.put("requestId", req);
+        return envelope("obj", out.toString());
+    }
+
+    /**
+     * GET /v1/game-map — the map the client downloads before entering a game.
+     * LoadGameMapTask parses the response as MiniGameMap {mapName, downloadUrl}:
+     * mapName becomes the engine's mapId (directory under mapRoot), and
+     * downloadUrl is the zip the engine saves as <mapId>/<basename>.zip and
+     * extracts next to it. Derived from the same MapAssets index as the
+     * dispatch downurl, so g1046 (BedWar hall) resolves to the served BedWars
+     * bundle. Previously this route reused miniGameToken, which returns no
+     * map fields: the engine got mapId="" and mapUrl="", the map downloader
+     * failed with response.error.code=5, and the game reported "Failed to load
+     * map resources".
+     */
+    private static String miniGameMap(Ctx ctx, StateStore store) {
+        String gameType = ctx.query("gameType");
+        if (gameType == null || gameType.isEmpty()) gameType = ctx.query("typeId");
+        gameType = gameType == null ? "" : gameType.trim();
+        String reqMap = ctx.query("mapName");
+        reqMap = reqMap == null ? "" : reqMap.trim();
+        JSONObject entry = gameType.isEmpty() ? null : MapAssets.entryForGame(gameType);
+        String mapName = "";
+        String downloadUrl = "";
+        if (entry != null) {
+            mapName = entry.optString("mapId", "");
+            downloadUrl = MapAssets.durlFor(entry);
+        }
+        if (mapName.isEmpty()) mapName = reqMap;
+        if (mapName.isEmpty() && !gameType.isEmpty()) {
+            JSONObject game = GameCatalog.byId(store, gameType);
+            if (game != null) mapName = game.optString("mapName", "");
+        }
+        JSONObject out = new JSONObject();
+        out.put("mapName", mapName);
+        out.put("downloadUrl", downloadUrl);
+        L.i("MAP_GAME_MAP gameType=" + gameType + " reqMap=" + reqMap
+                + " mapName=" + mapName
+                + " downurlPresent=" + !downloadUrl.isEmpty()
+                + " downloadUrl=" + downloadUrl);
         return envelope("obj", out.toString());
     }
 
