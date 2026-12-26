@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,152 bytes,
-  release asset id 944870974):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,414,280 bytes,
+  release asset id 944930812):
   - `BOX64_SKIP_CNTFRQ=1`: `readFreq()` returns 0 so box64 skips `mrs CNTFRQ_EL0`
     (SIGILL on Redroid's native bridge).
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
@@ -188,6 +188,11 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     glibc's `__libc_enable_secure` stays 0 on devices where real uid !=
     effective uid (which otherwise made `secure_getenv` return NULL and ignored
     `GLIBCXX_TUNABLES`).
+  - box64's ld-linux wrapper forces the host's `__libc_enable_secure` to 0 at
+    startup (`stSetup`), because on Android host ld-linux reports AT_SECURE=1
+    and emulated glibc reads that host variable (libc.so.6 is emulated but
+    ld-linux is wrapped), which otherwise kept secure mode on and made
+    `secure_getenv` return NULL.
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
