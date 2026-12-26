@@ -73,6 +73,11 @@ public final class GameServerManager {
     // issue. Run in interpreter mode only — it is slower but stable, and
     // avoids the 20 s crash-and-retry delay.
     private static volatile long sLaunchTimeMs;
+    private static volatile long sExitTimeMs;
+    private static volatile int sExitCode = 0;
+    private static volatile boolean sExited = false;
+    private static volatile String sExitReason = "not_started";
+    private static volatile String sBox64Mode = "unknown"; // interpreter | dynarec | native
 
     private GameServerManager() {}
 
@@ -214,6 +219,12 @@ public final class GameServerManager {
                 // bundle is verified sound by a successful interpreter run.
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
+                // Reset per-launch lifecycle state.
+                sExited = false;
+                sExitCode = 0;
+                sExitReason = "running";
+                sExitTimeMs = 0;
+                sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 sProcess = pb.start();
                 final Process p = sProcess;
@@ -234,15 +245,42 @@ public final class GameServerManager {
                 Thread mon = new Thread(() -> {
                     try {
                         int code = proc.waitFor();
+                        long now = System.currentTimeMillis();
+                        sExitCode = code;
+                        sExitTimeMs = now;
+                        sExited = true;
+                        long runtimeMs = (sLaunchTimeMs > 0) ? (now - sLaunchTimeMs) : 0;
+                        // Classify the exit by signal. Timing (early vs late) is
+                        // already exposed via runtimeMs, so no separate suffix
+                        // is needed.
+                        String reason;
+                        if (code == 0) {
+                            reason = "normal";
+                        } else if (code == 139) {
+                            reason = "sigsegv";
+                        } else if (code == 134) {
+                            reason = "sigabrt";
+                        } else if (code == 137) {
+                            reason = "sigkill";
+                        } else if (code == 138) {
+                            reason = "sigbus";
+                        } else {
+                            reason = "exit_" + code;
+                        }
+                        sExitReason = reason;
                         L.gs("gs: process exited code=" + code
+                                + " reason=" + reason
+                                + " runtimeMs=" + runtimeMs
+                                + " mode=" + sBox64Mode
                                 + " (pid=" + pid() + ")");
                         L.counterInc("gs.exits");
                         if (code != 0) {
-                            L.e("gs", "gs: abnormal exit code=" + code);
+                            L.e("gs", "gs: abnormal exit code=" + code
+                                    + " reason=" + reason);
                         }
-                        // Interpreter mode is the only mode now; no dynarec
-                        // crash-and-retry fallback is needed.
                     } catch (Throwable t) {
+                        sExitReason = "monitor_error";
+                        sExited = true;
                         L.e("gs", "gs: process monitor failed: " + t);
                     }
                 }, "LocalApiGsMonitor");
@@ -261,6 +299,39 @@ public final class GameServerManager {
     public static boolean isAlive() {
         Process p = sProcess;
         return p != null && p.isAlive();
+    }
+
+    /** Box64 execution mode for the most recent launch: "interpreter",
+     *  "dynarec", or "native" (no translator). */
+    public static String box64Mode() {
+        String m = sBox64Mode;
+        return (m == null || m.isEmpty()) ? "unknown" : m;
+    }
+
+    /** True once the GameServer process has exited. */
+    public static boolean hasExited() {
+        return sExited;
+    }
+
+    /** Exit code of the most recent GameServer run (0 while running/not started). */
+    public static int exitCode() {
+        return sExitCode;
+    }
+
+    /** Classified exit reason: "running", "normal", "sigsegv",
+     *  "sigabrt", "sigkill", "sigbus", "exit_<code>", or
+     *  "not_started"/"monitor_error". (Timing is in runtimeMs.) */
+    public static String exitReason() {
+        String r = sExitReason;
+        return (r == null || r.isEmpty()) ? "unknown" : r;
+    }
+
+    public static long launchTimeMs() { return sLaunchTimeMs; }
+    public static long exitTimeMs() { return sExitTimeMs; }
+    public static long runtimeMs() {
+        if (sLaunchTimeMs <= 0) return 0;
+        long end = sExited ? sExitTimeMs : System.currentTimeMillis();
+        return Math.max(0, end - sLaunchTimeMs);
     }
 
     /** Dispatch.gaddr target while the gameplay server runs. */

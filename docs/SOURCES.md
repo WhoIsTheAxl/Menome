@@ -270,6 +270,25 @@ Sources marked **inspected** were downloaded and opened in this workspace; their
   a Menome deliverable. The Volkr repo currently has **no GitHub releases**, so the `localapi-assets`
   pack URLs are not downloadable from it.
 
+### Engine Code source catalog (Dec 2026)
+- See [`ENGINE_CODE.md`](ENGINE_CODE.md) for the full catalog and Android compatibility.
+- Inspected trees: `Disable-OP/Blockman-GO-engine-10039` and
+  `Winshell-User/Blockman-GO-engine-10039` (Android client + Android in-process
+  server); Volkr-Learn `Project Archive Part1`,
+  `christiancombine/Blockmango-2020-src`, `Winshell-User/Blockman-GO-engine-10068`,
+  and `combinelarp/engine-10068-reloadedlabs` (engine 10068; Android client
+  shell present, server Linux/Windows only; reloadedlabs checked Dec 2026:
+  server source is stock 10068, its Android build is client-only and uses the
+  older `gnustl_static` setup; see [`GAMESERVER.md`](GAMESERVER.md) §10);
+  `combinelarp/Engine-10096`
+  (incomplete Win32-only source reconstruction);
+  `Disable-OP/engine-10021-GameServer` (Rust mobile game server, not Lord
+  engine source).
+- Live backend checks (Dec 26 2026): engine update endpoints and inspected
+  `ENGINE_COMMON_V1` packages 10114/10115 contain resources and packed script
+  containers (`sandboxol`, `res.pack`), not C++ source; config endpoints return
+  APK URLs only.
+
 ## Sources explicitly not relied on
 
 - `blockman-go.net/blog/updates` — SEO filler with invented patch notes; excluded.

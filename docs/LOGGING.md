@@ -47,7 +47,7 @@ and is dumped into `crash.log` on an uncaught exception.
 - `GET /localapi/diagnostics/logs?n=&level=&tag=` — recent ring entries as JSON.
 - `GET /localapi/diagnostics/metrics` — counters + game-server status.
 - `GET /localapi/diagnostics/crash` — tail of `crash.log`.
-- `GET /localapi/diagnostics/gs` — GameServer alive/addr.
+- `GET /localapi/diagnostics/gs` — GameServer alive/addr, Box64 mode, exit code/reason, runtime.
 - `GET /localapi/diagnostics/level?set=DEBUG` — change verbosity at runtime.
 - `GET /localapi/diagnostics/maps` — map pack diagnostics.
 

@@ -108,6 +108,11 @@ public class LocalHttpd extends NanoHTTPD {
                 org.json.JSONObject gs = new org.json.JSONObject();
                 gs.put("alive", GameServerManager.isAlive());
                 gs.put("gameAddr", GameServerManager.gameAddr());
+                gs.put("box64Mode", GameServerManager.box64Mode());
+                gs.put("hasExited", GameServerManager.hasExited());
+                gs.put("exitCode", GameServerManager.exitCode());
+                gs.put("exitReason", GameServerManager.exitReason());
+                gs.put("runtimeMs", GameServerManager.runtimeMs());
                 out.put("gameServer", gs);
                 return respond(out.toString());
             }
@@ -141,6 +146,11 @@ public class LocalHttpd extends NanoHTTPD {
                 out.put("code", 1);
                 out.put("alive", GameServerManager.isAlive());
                 out.put("gameAddr", GameServerManager.gameAddr());
+                out.put("box64Mode", GameServerManager.box64Mode());
+                out.put("hasExited", GameServerManager.hasExited());
+                out.put("exitCode", GameServerManager.exitCode());
+                out.put("exitReason", GameServerManager.exitReason());
+                out.put("runtimeMs", GameServerManager.runtimeMs());
                 out.put("ringSize", L.ringSize());
                 return respond(out.toString());
             }

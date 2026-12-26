@@ -93,14 +93,14 @@ jobs:
 
       - name: Launch app + wait for local API
         run: |
-          adb -s 127.0.0.1:5555 shell am start -n com.sandboxol.blockmango/.EchoesActivity
+          adb -s 127.0.0.1:5555 shell am start -W -n com.sandboxol.blockymods/com.sandboxol.blockymods.view.activity.start.StartActivity
           # Allow time for the embedded server to boot + stage/download the
           # runtime bundle and the 47 MB maps pack.
           sleep 180
 
       - name: Expose local API to the runner
         run: |
-          adb -s 127.0.0.1:5555 reverse tcp:18080 tcp:18080
+          adb -s 127.0.0.1:5555 forward tcp:18080 tcp:18080
           for i in $(seq 1 30); do
             if curl -sS --max-time 5 http://127.0.0.1:18080/health >/tmp/health.json 2>/dev/null; then
               echo "local API reachable"; cat /tmp/health.json; echo; break
@@ -175,9 +175,13 @@ jobs:
               g = json.load(open('gs.json'))
           except Exception as e:
               print('FAIL: could not parse gs.json:', e); sys.exit(1)
-          print('gameServer alive=%s gameAddr=%s' % (g.get('alive'), g.get('gameAddr')))
+          print('gameServer alive=%s gameAddr=%s mode=%s hasExited=%s exitCode=%s exitReason=%s runtimeMs=%s' %
+                (g.get('alive'), g.get('gameAddr'), g.get('box64Mode'),
+                 g.get('hasExited'), g.get('exitCode'), g.get('exitReason'),
+                 g.get('runtimeMs')))
           if not g.get('alive'):
-              print('FAIL: GameServer not alive'); sys.exit(1)
+              print('FAIL: GameServer not alive (mode=%s exitReason=%s)' %
+                    (g.get('box64Mode'), g.get('exitReason'))); sys.exit(1)
           PY
           echo "Smoke test completed without crash"
 

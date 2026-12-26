@@ -94,8 +94,19 @@ final class MapAssets {
         sStore = store;
         loadIndex(store);
         startPackThread(store);
-        // Depend on the official maps.tar.gz pack (Volkr-Learn's original).
-        // Do not synthesize a BedWars bundle; the pack is the source of truth.
+        // Best-effort synthetic BedWars fallback (in-memory only) so a device
+        // can play BedWars before the official maps pack finishes downloading.
+        // Never blocks boot; the official pack still replaces it when ready.
+        Thread synthetic = new Thread(new Runnable() {
+            public void run() {
+                if (sStore != null) {
+                    try { ensureSyntheticBedWars(sStore); }
+                    catch (Throwable t) { L.e("maps: synthetic fallback failed: " + t); }
+                }
+            }
+        }, "MapAssetsSynthetic");
+        synthetic.setDaemon(true);
+        synthetic.start();
     }
 
     /** Capture the app context so on-demand bundle staging can run. */
@@ -119,6 +130,17 @@ final class MapAssets {
      * the CDN. Best-effort: no-op if the bundle map dir is absent.
      */
     static void ensureSyntheticBedWars(StateStore store) {
+        ensureSyntheticBedWars(store, true);
+    }
+
+    /**
+     * @param waitForBundle when true (boot synthetic thread), may trigger
+     *        GameServer bundle staging and briefly wait for its map dir. When
+     *        false (request paths), returns immediately if the bundle is not
+     *        already staged so map lookups can never stall on staging and
+     *        cannot block the official maps pack thread.
+     */
+    static void ensureSyntheticBedWars(StateStore store, boolean waitForBundle) {
         // GameServerManager stages the bundle at filesDir/gameserver-bundle,
         // while store.baseDir() is filesDir/localapi — so go up one level.
         File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
@@ -128,11 +150,11 @@ final class MapAssets {
         // Wait briefly (outside the lock) for the bundle's map dir to appear so
         // the synthetic BedWars entry can be registered instead of failing the
         // download.
-        if (!mapDir.isDirectory() && sAppContext != null && !isMainThread()) {
+        if (waitForBundle && !mapDir.isDirectory() && sAppContext != null && !isMainThread()) {
             try { GameServerManager.ensure(sAppContext); }
             catch (Throwable t) { L.e("maps: trigger staging failed: " + t); }
         }
-        if (!mapDir.isDirectory()) {
+        if (waitForBundle && !mapDir.isDirectory()) {
             if (isMainThread()) {
                 // Never block or do network on the main thread; the
                 // background staging thread will finish and entryForGame()
@@ -183,25 +205,8 @@ final class MapAssets {
             byGame.put("g1008", entry);
             if (byKey == null) byKey = new java.util.HashMap<String, File>();
             byKey.put("sandbox/games/maps/" + zipName, zipFile);
-            indexed = true;
-            // persist a minimal index so restarts are fast
-            try {
-                JSONObject idx = new JSONObject();
-                JSONObject games = new JSONObject();
-                games.put("g1008", entry);
-                idx.put("games", games);
-                org.json.JSONArray files = new org.json.JSONArray();
-                files.put("sandbox/games/maps/" + zipName);
-                idx.put("files", files);
-                idx.put("packSha256", "synthetic");
-                File idxFile = indexFile(store);
-                idxFile.getParentFile().mkdirs();
-                java.io.FileOutputStream fos = new java.io.FileOutputStream(idxFile);
-                fos.write(idx.toString().getBytes("UTF-8"));
-                fos.close();
-            } catch (Throwable t) {
-                L.e("maps: synthetic index persist failed: " + t);
-            }
+            // Keep indexed=false so the official pack still downloads and
+            // replaces this in-memory fallback; never persist a synthetic index.
             L.i("maps: synthetic bedwars entry registered (g1008)");
         }
     }
@@ -242,6 +247,16 @@ final class MapAssets {
                     loadIndex(sStore);
                 }
             }
+        }
+        // BedWars can be served from the GameServer bundle before the official
+        // maps pack is ready. Trigger the synthetic fallback on the request
+        // thread (worker thread) so it can wait for bundle staging.
+        String key0 = (scriptType == null) ? "" : scriptType.trim();
+        if (sStore != null && ("g1008".equals(key0) || "1008".equals(key0)
+                || "g1046".equals(key0) || "1046".equals(key0)
+                || "Bedwars".equalsIgnoreCase(key0))) {
+            try { ensureSyntheticBedWars(sStore, false); }
+            catch (Throwable t) { L.e("maps: synthetic trigger failed: " + t); }
         }
         Map<String, JSONObject> g = byGame;
         if (g == null || scriptType == null || scriptType.trim().isEmpty()) {

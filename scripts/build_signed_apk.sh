@@ -94,7 +94,7 @@ java -jar "$TOOLS/apktool.jar" b "$BUILD/apktool_out" -o "$BUILD/patched-unsigne
 # --- inject classes6.dex (server + nanohttpd) into the APK ---
 echo "== inject classes6.dex =="
 zip -q -j "$BUILD/patched-unsigned.apk" "$SERVER_DEX"
-unzip -l "$BUILD/patched-unsigned.apk" | grep -q classes6.dex || { echo "FATAL: classes6.dex missing"; exit 1; }
+unzip -l "$BUILD/patched-unsigned.apk" | grep classes6.dex > /dev/null || { echo "FATAL: classes6.dex missing"; exit 1; }
 
 # --- box64 translator (arm64) into nativeLibraryDir ---
 # The GameServer is an x86_64 ELF, so on arm64 devices it runs through the
@@ -105,13 +105,20 @@ unzip -l "$BUILD/patched-unsigned.apk" | grep -q classes6.dex || { echo "FATAL: 
 # be updated without an APK rebuild; box64 is version-pinned to the APK.
 echo "== inject libbox64.so (arm64) =="
 BOX64="$BUILD/libbox64.so"
-if python3 "$REPO/scripts/fetch_release_asset.py" libbox64-arm64.so "$BOX64"; then
+BOX64_SRC=""
+if [ -s "$REPO/build/libbox64_patched.so" ]; then
+  BOX64_SRC="$REPO/build/libbox64_patched.so"
+  echo "using patched libbox64 (brk catchup disabled)"
+elif python3 "$REPO/scripts/fetch_release_asset.py" libbox64-arm64.so "$BOX64"; then
+  BOX64_SRC="$BOX64"
+fi
+if [ -n "$BOX64_SRC" ]; then
   mkdir -p "$BUILD/libtmp/lib/arm64-v8a"
-  cp -f "$BOX64" "$BUILD/libtmp/lib/arm64-v8a/libbox64.so"
+  cp -f "$BOX64_SRC" "$BUILD/libtmp/lib/arm64-v8a/libbox64.so"
   ( cd "$BUILD/libtmp" && zip -q "$BUILD/patched-unsigned.apk" lib/arm64-v8a/libbox64.so )
-  unzip -l "$BUILD/patched-unsigned.apk" | grep -q 'libbox64.so' \
+  unzip -l "$BUILD/patched-unsigned.apk" | grep 'libbox64.so' > /dev/null \
     || { echo "FATAL: libbox64.so missing from APK"; exit 1; }
-  echo "libbox64.so injected ($(stat -c%s "$BOX64") bytes)"
+  echo "libbox64.so injected ($(stat -c%s "$BOX64_SRC") bytes)"
 else
   echo "WARNING: libbox64-arm64.so unavailable on releases — GameServer will only run on x86_64 hosts" >&2
 fi
@@ -151,10 +158,27 @@ if ls "$LIBS_DIR"/*.so* >/dev/null 2>&1; then
 fi
 
 # --- zipalign + sign (uber-apk-signer does both; debug keystore by default) ---
+# Align with a working zipalign if the built-in one cannot run in this env.
+ZIPALIGN_BIN=""
+if [ -x "/tmp/buildtools/android-13/zipalign" ]; then
+  ZIPALIGN_BIN="/tmp/buildtools/android-13/zipalign"
+elif command -v zipalign >/dev/null 2>&1; then
+  ZIPALIGN_BIN="$(command -v zipalign)"
+fi
+if [ -n "$ZIPALIGN_BIN" ]; then
+  echo "== zipalign (external: $ZIPALIGN_BIN) =="
+  "$ZIPALIGN_BIN" -f 4 "$BUILD/patched-unsigned.apk" "$BUILD/patched-aligned.apk"
+  mv -f "$BUILD/patched-aligned.apk" "$BUILD/patched-unsigned.apk"
+fi
+
 echo "== sign =="
+SKIP_ALIGN=""
+if [ -n "$ZIPALIGN_BIN" ]; then
+  SKIP_ALIGN="--skipZipAlign"
+fi
 java -jar "$TOOLS/uber-apk-signer.jar" \
   --apks "$BUILD/patched-unsigned.apk" \
-  --out "$OUT_DIR" ${KEYSTORE:+--ks "$KEYSTORE"} ${KS_PASS:+--ks-pass "$KS_PASS"} ${KS_ALIAS:+--ks-key-alias "$KS_ALIAS"}
+  --out "$OUT_DIR" $SKIP_ALIGN ${KEYSTORE:+--ks "$KEYSTORE"} ${KS_PASS:+--ks-pass "$KS_PASS"} ${KS_ALIAS:+--ks-key-alias "$KS_ALIAS"}
 
 # uber-apk-signer renames "<in>-unsigned.apk" to "<base>-aligned-debugSigned.apk"
 APK_PATH=$(ls "$OUT_DIR"/patched-*igned*.apk 2>/dev/null | head -1 || true)

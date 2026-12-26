@@ -28,3 +28,7 @@ volkr-src/**/*.jpg
 volkr-src/**/*.dds
 volkr-src/**/*.wav
 volkr-src/**/*.mp3
+
+# local scratch and python caches
+scratchpad/
+__pycache__/

@@ -30,7 +30,11 @@ reference), a prebuilt **Windows** `client/game.exe` with its full `Media/`, `en
 
 ## 2. How the server builds (from Volkr's own scripts)
 
-- **Linux, not Windows and not Android, by default.** `dev/deploy/build_server.sh` runs CMake three
+- **The server is Linux/Windows, not Android; the client tree does have an Android shell.**
+  `dev/client/Shells/Android/Blockmango` (Gradle, `linuxBuild`) and
+  `dev/client/ApkBuild/jni/Android.mk` are present in the Volkr-Learn archive and the
+  christiancombine/Winshell copies; only `dev/server` lacks an Android target.
+  `dev/deploy/build_server.sh` runs CMake three
   times — `engine-core/dev/engine`, `dev/logic`, `dev/server` — with `-DCMAKE_BUILD_TYPE=Debug`,
   then copies `server/Bin/Debug/GameServer_d` to `res/client/`. The container is
   `dev/deploy/Dockerfile`: Ubuntu 14.04, **gcc-6/g++-6**, CMake 3.16 built from source, ccache,
@@ -198,6 +202,33 @@ for AI). The GameServer tolerates their absence.
 Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b4") in
 `GameServerManager`; bumped to force a restage after integrating the BedWars
 scripts.
+
+## 10. `combinelarp/engine-10068-reloadedlabs` check (Dec 2026) [V]
+
+The fork is not a new GameServer base and has no Android server support.
+
+- **Server source is stock.** Compared by git blob SHA against
+  `Winshell-User/Blockman-GO-engine-10068`: under `dev/server`, only
+  `WinServer.sln`, `behaviac/common/config.h` (`_DEBUG` switched on), and the
+  new `bettergs.ico` differ. `dev/server/src` has the same 142 files.
+- **No Android server target.** `dev/server/CMakeLists.txt` only changes a curl
+  path for `LORD_PLATFORM_ANDROID`; the only server build files are
+  `WinServer.sln` and `dev/BuildBetterGS.bat` (MSBuild, Debug Win32). There is
+  no `Android.mk`, `Application.mk`, or Gradle project for the server.
+- **Its Android support is client-only and older.** The readme's Android steps,
+  `dev/client/Shells/Android/buildAndroid.bat`, and
+  `.github/workflows/blank.yml` build the client native libraries and APK with
+  NDK r15c/r16b, `armeabi-v7a`, and `gnustl_static`. Our Volkr-based tree
+  already has `c++_shared` and arm64 options.
+- **"Fully implemented ForkProtocol" is not in the server.** The changed
+  client files (`S2CPacketDispatch.h`, S2C handler registration,
+  `Serializer.h`) rewrite C++14 template code for an older compiler. No
+  server protocol change was found. The repo describes itself as a modified
+  engine-10068 source and carries no licence file.
+
+Decision: keep the engine-10068 tree in `volkr-src/` for the x86_64 GameServer
+and keep the box64 route in §8. A native arm64 server still needs a new NDK
+port, not a source swap.
 
 ## 6. Grading
 

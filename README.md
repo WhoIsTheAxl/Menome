@@ -61,6 +61,8 @@ Start here:
     2020 sweep, and why it is not a source of 1.24.4 maps.
 13. [`docs/GAMESERVER.md`](docs/GAMESERVER.md) — the engine-10068 game-server source: the two
     identical copies, how it builds, its two config paths, and what is still needed for arm64.
+14. [`docs/ENGINE_CODE.md`](docs/ENGINE_CODE.md) — Engine Code catalog: source trees for
+    10039, 10068, 10096, and 10021, Android build support, and what the live backend cannot serve.
 
 ## Evidence grading
 
