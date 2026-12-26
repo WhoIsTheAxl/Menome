@@ -125,7 +125,7 @@ arm64 GameServer binary of any kind** for engine 10068. Specific findings:
 
 | Source | What it has | arm64 GameServer? |
 |---|---|---|
-| Disable-OP/Blockman-GO-engine-10039 | Complete on-device server, builds `libGameServer.so` for Android | **No** — armeabi-v7a only (32-bit); arm64 is M2 roadmap, not done |
+| Disable-OP/Blockman-GO-engine-10039 | Complete on-device server, builds `libGameServer.so` for Android (armeabi-v7a, gnustl_static). Its BUILD.md lists `arm64-v8a` as a client ABI and its devlog "M2" (custom worldgen) is done, but the **server** (`libGameServer.so`) is still 32-bit; the gnustl→c++_shared migration (ROADMAP M2, build system) is not done, so no arm64 GameServer exists from this fork. | **No** — `libGameServer.so` is armeabi-v7a only; client (`libBlockMan.so`) builds arm64-v8a |
 | ZNFDev/BlockmanGO-Android-GameServer | Research skeleton, C2S/S2C packets, one commit | **No** — no game logic, no binary |
 | christiancombine/Blockmango-2020-src | engine-10068 source + `res/server` resources | **No** — resources only, no compiled binary |
 | BolderDev/api3 ("Blockman Forge") | API dispatcher/room server for v1.9.17 | **No** — API server, not game engine |
@@ -142,7 +142,9 @@ arm64 GameServer binary of any kind** for engine 10068. Specific findings:
 
 1. **Option 1 (NDK):** Build `libGameServer.so` for arm64-v8a from the engine-10068 source. Blocked on
    the missing `engine-core/Src/` (private GitLab repo `gitlab001.sandboxol.cn`) and the
-   `gnustl → c++_shared` migration (M2 roadmap in Disable-OP's fork, not done).
+   `gnustl → c++_shared` migration (ROADMAP M2 in Disable-OP's fork — build-system unification,
+   not the devlog's "M2" custom-worldgen milestone, which is done). Note: 10039's own client
+   already builds arm64-v8a (BUILD.md), but its server stays armeabi-v7a until that migration lands.
 2. **Option 3 (box64):** Build `GameServer_d` for x86_64 Linux (proven recipe: Volkr's Dockerfile,
    Ubuntu 14.04, gcc-6, CMake 3.16), then run it under box64 on arm64. Blocked on the same
    missing engine-core source. A successful x86_64 build is the cheap proof that the tree is complete.

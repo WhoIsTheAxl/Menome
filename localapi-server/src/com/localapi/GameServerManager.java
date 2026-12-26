@@ -76,6 +76,7 @@ public final class GameServerManager {
     private static volatile long sExitTimeMs;
     private static volatile int sExitCode = 0;
     private static volatile boolean sExited = false;
+    private static volatile boolean sDyingWithSignal = false;
     private static volatile String sExitReason = "not_started";
     private static volatile String sBox64Mode = "unknown"; // interpreter | dynarec | native
 
@@ -226,6 +227,7 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_SKIP_CNTFRQ", "1");
                 // Reset per-launch lifecycle state.
                 sExited = false;
+                sDyingWithSignal = false;
                 sExitCode = 0;
                 sExitReason = "running";
                 sExitTimeMs = 0;
@@ -240,6 +242,14 @@ public final class GameServerManager {
                         String line;
                         while ((line = r.readLine()) != null) {
                             L.gs(line);
+                            if (line.contains("dying with the signal")) {
+                                sDyingWithSignal = true;
+                                sExited = true;
+                                sExitReason = "dying_with_signal";
+                                sExitTimeMs = System.currentTimeMillis();
+                                try { p.destroy(); } catch (Throwable ignored) {}
+                                L.e("gs", "gs: box64 reported 'dying with the signal' — marking dead");
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }, "LocalApiGsPump");
@@ -303,7 +313,9 @@ public final class GameServerManager {
 
     public static boolean isAlive() {
         Process p = sProcess;
-        return p != null && p.isAlive();
+        if (p == null || !p.isAlive()) return false;
+        if (sDyingWithSignal || sExited) return false;
+        return true;
     }
 
     /** Box64 execution mode for the most recent launch: "interpreter",
@@ -315,7 +327,7 @@ public final class GameServerManager {
 
     /** True once the GameServer process has exited. */
     public static boolean hasExited() {
-        return sExited;
+        return sExited || sDyingWithSignal;
     }
 
     /** Exit code of the most recent GameServer run (0 while running/not started). */

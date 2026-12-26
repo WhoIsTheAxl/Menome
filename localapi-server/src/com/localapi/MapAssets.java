@@ -309,10 +309,23 @@ final class MapAssets {
         }
 
         if (entry == null) {
-            L.e("MAP_LOOKUP_MISS scriptType=" + scriptType
-                    + " indexed=" + indexed
-                    + " games=" + (g == null ? -1 : g.size())
-                    + " files=" + (byKey == null ? -1 : byKey.size()));
+            // Only treat as a real miss (and surface as an error) when the
+            // game is actually in the map index — i.e. it SHOULD have a map
+            // but we failed to resolve one. Games that are simply not in the
+            // index (client requests maps for every scriptType) are expected
+            // and logged at info level, so they do not trip the smoke test.
+            boolean inIndex = (g != null) && g.containsKey(key0);
+            if (!inIndex && key0.startsWith("g") && g != null) {
+                inIndex = g.containsKey(key0.substring(1));
+            }
+            if (inIndex) {
+                L.e("MAP_LOOKUP_MISS scriptType=" + scriptType
+                        + " indexed=" + indexed
+                        + " games=" + (g == null ? -1 : g.size())
+                        + " files=" + (byKey == null ? -1 : byKey.size()));
+            } else {
+                L.i("MAP_LOOKUP_UNINDEXED scriptType=" + scriptType);
+            }
         } else {
             L.i("MAP_LOOKUP_HIT scriptType=" + scriptType
                     + " zipName=" + entry.optString("zipName")
