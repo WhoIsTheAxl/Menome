@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,328 bytes,
-    release asset id 948574472):
+  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,968 bytes,
+    release asset id 948679140):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
     does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
@@ -431,8 +431,34 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   `.github/workflows/redroid-test.yml` now polls up to 20 min for TCP
   listen on 31108, fails on box64 crash markers or huge-mmap ENOMEM, pulls
   `client.log` / `box64.log`, checks for map/match markers (`onDownloadMapSuccess`,
-  `begin to connect to game server`), and adds an experimental native arm64
-  job (`ubuntu-24.04-arm` + redroid arm64) for fast box64 runs. **[V]**
+  `begin to connect to game server`), and adds a native arm64 job
+  (`ubuntu-24.04-arm` + redroid arm64 image) for fast box64 runs. **[V]**
+
+## 8.5 ReDroid run of asset 948574472 (native arm64 runner, Dec 26 2026)
+
+- **The Bind-Now IFUNC fix works.** With the freshly stripped build the
+  GameServer no longer crashes in `MallocBinned::Malloc`. It runs all 527
+  `Init[]` entries for GameServer and reaches its first `std::thread`
+  (`_ZNSt6thread15_M_start_thread...` -> `pthread_create`). **[V]**
+- **New crash: SIGFPE (signal 8, exit 136) at libc `pthread_create+0xcc`.**
+  `box64.log` ends with `Emit Divide by 0 at IP=.../libc.so.6/pthread_create
+  + 0xcc`. Host glibc 2.39 disassembly at +0xcc is `div %r14` where
+  `r14 = _rtld_global_ro->_dl_tls_static_align` (offset 0x2d0) and `rsi =
+  _rtld_global_ro->_dl_tls_static_size` (0x2c8). Box64 never runs ld-linux's
+  startup, so `_rtld_global_ro`'s runtime-initialized fields stay 0 and the
+  division faults. **[V]**
+- **Fixes in asset 948679140** (22,417,968 bytes, md5 `6295fb8d...`):
+  - `FinalizeLibrary` now initializes `_rtld_global_ro` in emulated ld-linux
+    (`_dl_pagesize` = host page size, `_dl_tls_static_size` = 0,
+    `_dl_tls_static_align` = 64, `_dl_tls_static_surplus` = 0), guarded by
+    `mprotect` because the struct is RELRO. **[V] build exit 0.**
+  - The clone syscall child (`clone_fn_syscall`) now gets its own box64 TLS
+    block via `refreshTLSData` instead of pointing FS at glibc's TCB; the
+    glibc TCB `self` pointer (fs:0x10) and stack/pointer guards (0x28/0x30)
+    are copied into the block so glibc's `THREAD_SELF` and canary checks still
+    see the real pthread descriptor. Emulated modules' TLS lives at box64's
+    positive FS offsets and needs the box64 block. **[V] build exit 0; [I]
+    for run.**
 
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
