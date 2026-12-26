@@ -182,8 +182,11 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - `CheckExec` is a no-op in `emit_signals_linux.c`: libstdc++.so.6 executes from
     pages box64's protection tracking marks non-executable (glibcxx `.eh_pool`),
     which used to emit a fatal SIGSEGV (code 0xecec).
-  - `GameServerManager` forces `GLIBCXX_TUNABLES=""` so libstdc++.so.6 skips the
-    crashing eh_pool tunable parser and takes the default (plain malloc) path.
+  - box64 is patched to report `AT_SECURE=0` so emulated glibc's `secure_getenv`
+    works and reads `GLIBCXX_TUNABLES`.
+  - `GameServerManager` forces `GLIBCXX_TUNABLES="glibcxx.eh_pool.obj_count=0"`
+    so libstdc++.so.6 disables the emergency EH pool (plain malloc path), which
+    avoids the SIGSEGV in pool init on real devices.
   - Interpreter mode only (`BOX64_DYNAREC=0`): dynarec mis-translates libstdc++
     exception handling.
   - `GameServerManager.isAlive()` returns false after box64 "dying with the signal";
@@ -211,7 +214,7 @@ and untars it. Contents (assembled from the retail client APK + a BedWars map):
   (git blob sha 4b7c77505b770bf736e49978fd36f0c3fc1aa096), together with its
   dependencies `game/BedWarServer.lua` (3196 B) and `hall/BedWarServer.lua`
   (1996 B). Map-pack copies remain encrypted (magic 09 ac 0a d5...) and were
-  not used. `STAGE_VERSION` bumped to "g1008-b8" to force a restage (host-run clean).
+  not used. `STAGE_VERSION` bumped to "g1008-b9" to force a restage (host-run clean).
 - `GameSetting/g1001_g1030/BedWar/` — item/building/house templates
 - `maps/g1008/m1008_2/` — BedWars map data (from `mega_engine_map_x`)
 
@@ -219,7 +222,7 @@ Not included (optional / not available in plain form): `Media/` tree, `Setting/`
 (engine setting, unused on Linux), `recipe/`, `bt/` (behaviac trees, optional
 for AI). The GameServer tolerates their absence.
 
-Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b8") in
+Bundle staging is version-gated by `STAGE_VERSION` ("g1008-b9") in
 `GameServerManager`; bumped to force a restage after integrating the BedWars
 scripts, the box64 CheckExec fix and the GLIBCXX_TUNABLES fix.
 

@@ -56,7 +56,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b8"; // Match.lua: real BedWars match flow (from engine source) + T/Global shim + diagnostic logs
+    private static final String STAGE_VERSION = "g1008-b9"; // + eh_pool disable: GLIBCXX_TUNABLES obj_count=0 + box64 AT_SECURE=0 (fixes real-device SIGSEGV)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
@@ -228,11 +228,14 @@ public final class GameServerManager {
                 // Interpreter mode only: dynarec mis-translates the emulated
                 // GameServer's C++ exception handling (see SHOWSEGV dump). The
                 // bundle is verified sound by a successful interpreter run.
-                // libstdc++.so.6's GLIBCXX_TUNABLES parser (glibcxx.eh_pool) crashes
-                // under box64 when the inherited env var contains an eh_pool entry
-                // pointing at an unmapped address. Force it empty so libstdc++
-                // takes its default eh_pool path (plain malloc) and stays alive.
-                pb.environment().put("GLIBCXX_TUNABLES", "");
+                // libstdc++.so.6 builds an emergency EH pool at startup. Under
+                // box64 its pool init dereferences an unmapped address
+                // (AT_SECURE left secure_getenv returning NULL, so the tunable
+                // could not be read and the default pool stayed enabled). Force
+                // obj_count=0 to disable the pool entirely (plain malloc path),
+                // and box64 is patched to report AT_SECURE=0 so secure_getenv
+                // reads this value.
+                pb.environment().put("GLIBCXX_TUNABLES", "glibcxx.eh_pool.obj_count=0");
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
