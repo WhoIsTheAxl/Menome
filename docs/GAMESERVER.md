@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,424 bytes,
-  release asset id 947514877):
+- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,416,624 bytes,
+  release asset id 947827696):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now ignores `r_addend`. The x86-64 ABI defines JUMP_SLOT as
     `S`; lld/mold set `r_addend` to the PLT stub offset. Adding it made libc's
@@ -232,6 +232,12 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     invoked `__tunable_get_val` in ld-linux, which dereferenced ld-linux's
     uninitialized tunable list. box64 never runs ld-linux's tunable init;
     tunables are not honored under box64.
+  - **Diagnostic:** `EmuLib_GetGlobal` routes emulated libc's `__stack_chk_fail`
+    to box64's wrapped `my___stack_chk_fail` (bridge `vFEv`), so a canary
+    failure logs `...: Stack is corrupted, aborting` with `emu->old_ip` (the
+    emulated call site) in `box64.log` before dying. This is how the GameServer
+    static-init stack-smash caller is identified. **[V] build exit 0; [I] device
+    run.**
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
@@ -259,6 +265,9 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
 
 - **JUMP_SLOT addend fix holds.** `box64.log` has no `SIGSEGV`; the process no
   longer crashes at ld-linux `0x...0403e324`. **[V]**
+- **Next build (asset 947827696, 22,416,624 B) adds `__stack_chk_fail` caller
+  logging.** Its `box64.log` must show `Stack is corrupted, aborting` and the
+  failing call site (`old_ip`) if the abort repeats. **[I]**
 - **New GameServer exit: `SIGABRT` with stack-smash message.** The log ends at
   `SIGABRT @0x729fdb4b00` (`x64pc=libc.so.6/pthread_kill+0x11c`) right after
   `Calling Init[1] for GameServer @0x10102d960` (the log-level static
