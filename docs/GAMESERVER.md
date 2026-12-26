@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,418,288 bytes,
-    release asset id 948774907):
+  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,418,672 bytes,
+    release asset id 948814856):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now evaluates `STT_GNU_IFUNC` symbols like `PltResolver64`
     does for lazy binding: it calls the resolver (via `EmuCall`) and stores the
@@ -447,7 +447,7 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   _rtld_global_ro->_dl_tls_static_size` (0x2c8). Box64 never runs ld-linux's
   startup, so `_rtld_global_ro`'s runtime-initialized fields stay 0 and the
   division faults. **[V]**
-- **Fixes in asset 948774907** (22,418,288 bytes, md5 `e3301d6e...`):
+- **Fixes in asset 948814856** (22,418,672 bytes, md5 `bcce080f...`):
   - `FinalizeLibrary` now initializes `_rtld_global_ro` in emulated ld-linux
     (`_dl_pagesize` = host page size, `_dl_tls_static_size` = 1024,
     `_dl_tls_static_align` = 64, `_dl_tls_static_surplus` = 0), guarded by
@@ -463,7 +463,15 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     `FinalizeLibrary` now calls emulated libc's exported
     `pthread_setattr_default_np()` once with a zeroed 64-byte internal attr
     whose stacksize (offset 0x20) is 8 MiB, restoring the default. **[V] build
-    exit 0; [I] for run.**
+    exit 0; [V]** `pthread_setattr_default_np` returned 0 in ReDroid run
+    52013028822, the assert was gone, and `pthread_create` reached its stack
+    list walk.
+  - **Next crash:** SIGSEGV at libc `pthread_create+0x208` (`mov 0x10(%rax),%r8d`
+    with RAX=0). `_rtld_global`'s stack lists (`_dl_stack_used` 0x10d8,
+    `_dl_stack_user` 0x10c8, `_dl_stack_cache` 0x10b8 in glibc 2.39's layout)
+    were zero, not self-linked, because ld-linux startup never ran. Fix: in
+    `FinalizeLibrary` for ld-linux, link all three empty lists to themselves and
+    clear `_dl_stack_cache_lock` (0x10f8). **[V] build exit 0; [I] for run.**
   - The clone syscall child (`clone_fn_syscall`) now gets its own box64 TLS
     block via `refreshTLSData` instead of pointing FS at glibc's TCB; the
     glibc TCB `self` pointer (fs:0x10) and stack/pointer guards (0x28/0x30)
