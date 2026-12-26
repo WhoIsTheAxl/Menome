@@ -175,8 +175,8 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - GameServer x86_64 binary: `volkr-src/dev/server/Bin/Release/GameServer`
     (stripped, 47 MB); rebuild via the documented CMake recipe.
 - Behaviac rebuild location unchanged: `volkr-src/dev/server/dependencies/behaviac/`.
-- **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,072 bytes,
-  release asset id 948212754):
+  - **Box64 patches shipped in the rebuilt `libbox64-arm64.so`** (22,417,264 bytes,
+  release asset id 948321280):
   - box64's eager `R_X86_64_JUMP_SLOT` relocation (`RelocateElfRELA` in
     `elfloader.c`) now ignores `r_addend`. The x86-64 ABI defines JUMP_SLOT as
     `S`; lld/mold set `r_addend` to the PLT stub offset. Adding it made libc's
@@ -246,6 +246,13 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     is corrupted`: the failing check is a direct `call __stack_chk_fail` inside
     emulated libc (GOT redirect is bypassed). **[V] build exit 0; [V] trap fired
     on device (see §8.1).**
+  - `PltResolver64` now saves and restores the full argument register set
+    (RDI, RSI, RDX, RCX, R8–R11 and YMM0–7) across an IFUNC resolver call. The
+    resolver runs in the same emu as the simulated call, and `RunFunction` only
+    restored RDI/RSI; RDX was clobbered. On the Dec 27 run `memcpy(dst,"DEBUG",5)`
+    entered libc's AVX non-temporal path with a garbage RDX (~0x17da80) and
+    SIGSEGV'd at libc+0x189397 (`vmovntdq %ymm14,0x3040(%rdi)` writing past the
+    1 MB heap arena). **[V] for the crash trace and register state; [I] for real-device run.**
   - `my___libc_start_main` (and the 32-bit variant) is compiled on Android too,
     so box64 runs the elf init array + main directly instead of emulated
     glibc's `__libc_start_main`.
@@ -344,6 +351,26 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   routes HEAD for `/sandbox/...` assets to `serveAsset`, returns
   `Accept-Ranges: bytes` and supports ranged GET (`206` + `Content-Range`), and
   serves the full size on HEAD. **[V] for the log sequence; [I] for device run.**
+
+## 8.3 Real-device run of asset 948212754 (HUAWEI ART-L28, Dec 27 2026)
+
+- **Map download and load now work.** `client.log` shows `onDownloadMapSuccess`
+  and `initGame` with the map path filled; no `Failed to load map resources`.
+  The only client error left is the expected offline connect failure
+  (`_ClientNetwork_handleConnectEvent_emConnectFailed`, `loadUserInfo` from
+  `mods.sandboxol.com`), because the GameServer is not up yet. **[V]**
+- **Stack-smash abort is gone.** GameServer gets through libstdc++ init and the
+  main ELF init array and reaches `Init[1]` (static log-level strings). **[V]**
+- **New crash: SIGSEGV in libc `memcpy` (IFUNC resolver clobber).** `box64.log`
+  ends at `SIGSEGV` at `libc.so.6+0x189397` (`vmovntdq %ymm14,0x3040(%rdi)`),
+  accessing `0x796c900000` (unmapped). Call stack: `std::string("DEBUG")` →
+  `_S_construct` → `memcpy(dst=0x796c7802b8, src="DEBUG", len=5)`; PLT resolver
+  ran the IFUNC resolver (`memcpy` → `__memmove_avx_unaligned_erms`) and left
+  `RDI/RSI/RBX/...` intact but `RDX` huge; the copy ran into libc's
+  non-temporal loop and overran the 1 MB `malloc` arena.
+  Fixed in `PltResolver64`: save/restore RDX, RCX, R8–R11 and YMM0–7 around
+  `RunFunction`. Rebuilt box64 = asset 948321280. **[V] for trace vs. host
+  glibc 2.39 disassembly; [I] for device run of the fix.**
 
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
