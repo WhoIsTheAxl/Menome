@@ -218,6 +218,14 @@ jobs:
         if: always()
         run: |
           set +e
+          # Direct box64 smoke test under Redroid (isolates translator issues
+          # from the GameServer bundle).
+          rm -rf /tmp/box64test && mkdir -p /tmp/box64test
+          unzip -o Menome-localapi.apk 'lib/arm64-v8a/libbox64.so' -d /tmp/box64test >/tmp/box64-unzip.log 2>&1 || true
+          adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libbox64.so /data/local/tmp/box64 >/tmp/box64-push.log 2>&1 || true
+          adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/box64 >/dev/null 2>&1 || true
+          adb -s 127.0.0.1:5555 shell 'BOX64_LOG=3 BOX64_NOBANNER=0 BOX64_TRACE_FILE=stdout /data/local/tmp/box64 -v' > gslogs/box64-direct.log 2>&1 || true
+          echo "=== box64 direct output ==="; cat gslogs/box64-direct.log 2>/dev/null || true
           curl -sS --retry 5 --retry-delay 3 --max-time 30 \
             http://127.0.0.1:18080/localapi/diagnostics/maps -o maps.json || true
           curl -sS --retry 5 --retry-delay 3 --max-time 30 \
