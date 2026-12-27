@@ -205,10 +205,13 @@ public final class GameServerManager {
                 if (sBundleDir != null) {
                     String lp = sBundleDir.getAbsolutePath();
                     // Only box64's guest loader should search the bundle dir.
-                    // Setting host LD_LIBRARY_PATH there lets bionic pick up the
-                    // x86_64 GameServer libs for arm64 box64 dependencies and
-                    // crash before main() runs.
+                    // The app process inherits LD_LIBRARY_PATH with the bundle
+                    // dir, which contains x86_64 GameServer libs; bionic would
+                    // then resolve arm64 box64 dependencies against those files
+                    // and crash before main(). Override it with system paths.
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
+                    pb.environment().put("LD_LIBRARY_PATH", "/system/lib64:/vendor/lib64");
+                    pb.environment().put("LD_PRELOAD", "");
                     // Preload a no-op __cxa_thread_atexit_impl so the emulated
                     // glibc's thread-local destructors do not recurse inside
                     // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
