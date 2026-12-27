@@ -69,11 +69,11 @@ jobs:
         include:
           - name: x64
             runner: ubuntu-24.04
-            image: redroid/redroid:10.0.0-latest
+            image: redroid/redroid:11.0.0-latest
             experimental: false
           - name: arm64
             runner: ubuntu-24.04-arm
-            image: redroid/redroid:10.0.0-latest
+            image: redroid/redroid:11.0.0-latest
             experimental: false
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.experimental }}
