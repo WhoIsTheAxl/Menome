@@ -229,6 +229,7 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
                 pb.environment().put("BOX64_LOG", "3");
+                pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Redirect ALL box64 diagnostics to a file in the log dir. The
                 // stdout pipe is unreliable on Android (box64 writes via raw
@@ -236,10 +237,10 @@ public final class GameServerManager {
                 // redirectErrorStream may not capture), and stdio buffering can
                 // lose the "dying with the signal" message on crash. A trace
                 // file is flushed per write and survives process death.
-                if (sLogDir != null) {
-                    pb.environment().put("BOX64_TRACE_FILE",
-                            new File(sLogDir, "box64.log").getAbsolutePath());
-                }
+                // Write the box64 trace to stdout so it lands in the
+                // redirected gs-stdout.log even if the external storage file
+                // cannot be opened. stdout is unbuffered via write().
+                pb.environment().put("BOX64_TRACE_FILE", "stdout");
                 // Interpreter mode only: dynarec mis-translates the emulated
                 // GameServer's C++ exception handling (see SHOWSEGV dump). The
                 // bundle is verified sound by a successful interpreter run.
