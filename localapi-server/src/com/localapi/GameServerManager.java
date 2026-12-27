@@ -231,18 +231,15 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_LOG", "3");
                 pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
-                // Redirect ALL box64 diagnostics to a file in the log dir. The
-                // stdout pipe is unreliable on Android (box64 writes via raw
-                // write() to its stderr fd, which ProcessBuilder's
-                // redirectErrorStream may not capture), and stdio buffering can
-                // lose the "dying with the signal" message on crash. A trace
-                // file is flushed per write and survives process death.
-                // Route box64 diagnostics to stdout. The child's stdout is
-                // piped and captured by GameServerManager into gs-stdout.log
-                // (written by the app process, so external storage/FUSE is not
-                // an issue). An app-private trace file could not be read back
-                // without run-as (non-debuggable APK).
-                pb.environment().put("BOX64_TRACE_FILE", "stdout");
+                // Let box64 write its trace to stderr (the default, unbuffered)
+                // instead of routing to stdout. BOX64_TRACE_FILE=stdout made the
+                // fetched asset build open a file named "stdout" in CWD and
+                // produced no captured output. stderr is unbuffered, so the
+                // "dying with the signal" / SHOWSEGV lines survive a crash.
+                // ProcessBuilder merges stderr into the stdout pipe
+                // (redirectErrorStream), and the pump thread tees every line
+                // into gs-stdout.log (written by this app process).
+                // (BOX64_TRACE_FILE intentionally not set.)
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
@@ -318,7 +315,7 @@ public final class GameServerManager {
                                 L.e("gs", "gs: box64 reported 'dying with the signal' — marking dead");
                             }
                         }
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) { L.e("gs: pump failed: " + t); }
                     finally { if (out != null) try { out.close(); } catch (Throwable ignored) {} }
                 }, "LocalApiGsPump");
                 pump.setDaemon(true);
