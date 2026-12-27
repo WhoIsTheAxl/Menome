@@ -237,10 +237,15 @@ public final class GameServerManager {
                 // redirectErrorStream may not capture), and stdio buffering can
                 // lose the "dying with the signal" message on crash. A trace
                 // file is flushed per write and survives process death.
-                // Write the box64 trace to a file in the log dir so it survives
-                // process death and is not lost to stdio/FUSE buffering. The
-                // diagnostics step pulls this file by name.
-                if (sLogDir != null) {
+                // Write the box64 trace to a file inside the (app-private)
+                // bundle dir. External storage (FUSE) cannot be opened by the
+                // translated process, and stdout/stderr are not captured, so an
+                // app-private path is the only reliable sink. The diagnostics
+                // step pulls it via run-as.
+                if (sBundleDir != null) {
+                    pb.environment().put("BOX64_TRACE_FILE",
+                            new java.io.File(sBundleDir, "box64.log").getAbsolutePath());
+                } else if (sLogDir != null) {
                     pb.environment().put("BOX64_TRACE_FILE",
                             new java.io.File(sLogDir, "box64.log").getAbsolutePath());
                 } else {
