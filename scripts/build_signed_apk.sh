@@ -152,6 +152,16 @@ for lname in libc.so.6 libm.so.6 libgcc_s.so.1 libstdc++.so.6 ld-linux-x86-64.so
     echo "WARNING: $lname not found on build host — GameServer may fail under box64" >&2
   fi
 done
+# Build and ship the no-op __cxa_thread_atexit_impl preload so the emulated
+# glibc's thread-local destructors do not recurse inside box64.
+if command -v gcc >/dev/null 2>&1; then
+  if gcc -shared -fPIC -o "$BUILD/libnoatexit.so" "$REPO/scripts/noatexit.c"; then
+    cp -f "$BUILD/libnoatexit.so" "$LIBS_DIR/libnoatexit.so"
+    echo "  libnoatexit.so <- built ($(stat -c%s "$LIBS_DIR/libnoatexit.so") bytes)"
+  else
+    echo "WARNING: failed to build libnoatexit.so" >&2
+  fi
+fi
 if ls "$LIBS_DIR"/*.so* >/dev/null 2>&1; then
   ( cd "$BUILD/gstmp" && zip -q -r "$BUILD/patched-unsigned.apk" assets/gameserver/lib )
   echo "x86_64 libs injected"

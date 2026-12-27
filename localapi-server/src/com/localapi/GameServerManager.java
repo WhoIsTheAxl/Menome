@@ -54,7 +54,7 @@ public final class GameServerManager {
      *  so box64 can resolve them via BOX64_LD_LIBRARY_PATH. */
     private static final String[] GS_LIB_NAMES = new String[]{
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
-            "ld-linux-x86-64.so.2"};
+            "ld-linux-x86-64.so.2", "libnoatexit.so"};
     private static final String STAGE_VERSION_FILE = "stage-version";
     private static final String STAGE_VERSION = "g1008-b10"; // + GLIBC_TUNABLES glibc.pthread.rseq=0 (fixes Android 10 seccomp SIGSYS exit 159)
     private static final String ASSET_VERSION_FILE = "asset-version";
@@ -206,6 +206,13 @@ public final class GameServerManager {
                     String lp = sBundleDir.getAbsolutePath();
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
                     pb.environment().put("LD_LIBRARY_PATH", lp);
+                    // Preload a no-op __cxa_thread_atexit_impl so the emulated
+                    // glibc's thread-local destructors do not recurse inside
+                    // box64 and crash with SIGSEGV.
+                    java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
+                    if (noatexit.exists()) {
+                        pb.environment().put("LD_PRELOAD", noatexit.getAbsolutePath());
+                    }
                 }
                 // The box64 build here is Android-native (bionic) and by
                 // default WRAPS glibc libs onto the Android (bionic) native
