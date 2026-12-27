@@ -581,3 +581,16 @@ port, not a source swap.
   robust mutexes (which are not used under box64 anyway).
 - Rebuilt `libbox64-arm64.so` (22,419,120 bytes) with the change; uploaded to
   the `menome-assets` release as asset id `949458728` (updated 2026-12-27).
+
+## 11. HarmonyOS seccomp allowlist: block all known blocked syscalls
+
+- Huawei HarmonyOS uses an allowlist with SIGSYS-on-block (not ENOSYS), so any
+  blocked syscall kills the process with no fallback. Research confirms the
+  blocked set: rseq, clone3, close_range, get_mempolicy, openat2, inotify_init1,
+  sethostname, plus namespace-related clone flags and NUMA/policy syscalls.
+- box64 now also returns -ENOSYS for: mbind (237), set_mempolicy (238),
+  get_mempolicy (239), unshare (272), inotify_init1 (294), perf_event_open (298),
+  and close_range (436). rseq, openat2 and sethostname are not in box64's
+  syscall table, so they already fall through to -ENOSYS.
+- Rebuilt `libbox64-arm64.so` (22,419,120 bytes); uploaded as asset id
+  `949479233` (updated 2026-12-27).
