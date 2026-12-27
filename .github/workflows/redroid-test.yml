@@ -195,10 +195,10 @@ jobs:
           ADB="adb -s 127.0.0.1:5555"
           # Coordinates (pixels) identified from the screenshots below.
           # Adjust these after reviewing the uploaded screenshots.
-          GAME_ELEMENT_X=${GAME_ELEMENT_X:-360}
-          GAME_ELEMENT_Y=${GAME_ELEMENT_Y:-900}
-          PLAY_BUTTON_X=${PLAY_BUTTON_X:-360}
-          PLAY_BUTTON_Y=${PLAY_BUTTON_Y:-620}
+          GAME_ELEMENT_X=${GAME_ELEMENT_X:-359}
+          GAME_ELEMENT_Y=${GAME_ELEMENT_Y:-756}
+          PLAY_BUTTON_X=${PLAY_BUTTON_X:-291}
+          PLAY_BUTTON_Y=${PLAY_BUTTON_Y:-1117}
           # Wait for the game UI to settle.
           sleep 20
           $ADB exec-out screencap -p > screenshots/01-home.png 2>/dev/null || true
