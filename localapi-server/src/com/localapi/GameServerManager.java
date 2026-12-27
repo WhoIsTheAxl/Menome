@@ -281,45 +281,18 @@ public final class GameServerManager {
                 sExitTimeMs = 0;
                 sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
-                // Capture the child's stdout/stderr. box64's trace is routed
-                // to stdout (BOX64_TRACE_FILE=stdout); the GameServer also
-                // writes its own lines there. The pump thread below tees every
-                // line into gs-stdout.log (written by this app process, so the
-                // file is readable without run-as) and detects crash markers.
+                // Capture the child's stdout/stderr directly into gs-stdout.log.
+                // Java opens the file (it has permission to external storage),
+                // and the OS redirects the child's fd 1/2 to that file, so
+                // box64's raw write() trace survives even when a pipe would
+                // not carry it. redirectErrorStream merges stderr into it.
+                if (sLogDir != null) {
+                    try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
+                    pb.redirectOutput(new java.io.File(sLogDir, "gs-stdout.log"));
+                }
                 pb.redirectErrorStream(true);
                 sProcess = pb.start();
                 final Process p = sProcess;
-                Thread pump = new Thread(() -> {
-                    java.io.File outFile = (sLogDir != null)
-                            ? new java.io.File(sLogDir, "gs-stdout.log") : null;
-                    java.io.PrintWriter out = null;
-                    try {
-                        if (outFile != null) {
-                            try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
-                            out = new java.io.PrintWriter(
-                                    new java.io.BufferedWriter(
-                                            new java.io.FileWriter(outFile, false)), true);
-                        }
-                        java.io.BufferedReader r = new java.io.BufferedReader(
-                                new java.io.InputStreamReader(p.getInputStream()));
-                        String line;
-                        while ((line = r.readLine()) != null) {
-                            L.gs(line);
-                            if (out != null) { out.println(line); out.flush(); }
-                            if (line.contains("dying with the signal")) {
-                                sDyingWithSignal = true;
-                                sExited = true;
-                                sExitReason = "dying_with_signal";
-                                sExitTimeMs = System.currentTimeMillis();
-                                try { p.destroy(); } catch (Throwable ignored) {}
-                                L.e("gs", "gs: box64 reported 'dying with the signal' — marking dead");
-                            }
-                        }
-                    } catch (Throwable t) { L.e("gs: pump failed: " + t); }
-                    finally { if (out != null) try { out.close(); } catch (Throwable ignored) {} }
-                }, "LocalApiGsPump");
-                pump.setDaemon(true);
-                pump.start();
                 // Process lifecycle monitor: capture exit code + tail for diagnostics.
                 final Process proc = sProcess;
                 Thread mon = new Thread(() -> {
