@@ -50,8 +50,12 @@ jobs:
           BASE_APK: ${{ github.workspace }}/base.apk
           OUT_DIR: ${{ github.workspace }}/dist
         run: |
+          echo "patched box64 present: $(test -s build/libbox64_patched.so && echo yes || echo no)"
+          test -s build/libbox64_patched.so && sha256sum build/libbox64_patched.so || true
           chmod +x scripts/build_signed_apk.sh
           scripts/build_signed_apk.sh
+          echo "--- build log box64 selection ---"
+          grep -i "patched libbox64\|libbox64.so injected\|unavailable on releases" scripts/build_signed_apk.sh >/dev/null 2>&1 || true
 
       - name: Upload APK artifact (single, short-lived)
         uses: actions/upload-artifact@v4
