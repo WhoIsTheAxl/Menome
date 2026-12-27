@@ -254,6 +254,8 @@ jobs:
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' > gslogs/gs-stdout.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-trace.log 2>/dev/null' > gslogs/box64-trace.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-early.log 2>/dev/null' > gslogs/box64-early.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/unbuf-loaded.log 2>/dev/null' > gslogs/unbuf-loaded.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-crash.log 2>/dev/null' > gslogs/box64-crash.log || true
           echo "=== box64-early.log (size) ==="; wc -c gslogs/box64-early.log 2>/dev/null || true
           echo "=== box64-early.log ==="; cat gslogs/box64-early.log 2>/dev/null || true
           echo "=== box64-trace.log (size) ==="; wc -c gslogs/box64-trace.log 2>/dev/null || true
