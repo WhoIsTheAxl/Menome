@@ -233,7 +233,10 @@ jobs:
           unzip -o Menome-localapi.apk 'lib/arm64-v8a/libbox64.so' 'lib/arm64-v8a/libunbuf.so' -d /tmp/box64test >/tmp/box64-unzip.log 2>&1 || true
           adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libbox64.so /data/local/tmp/box64 >/tmp/box64-push.log 2>&1 || true
           adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/box64 >/dev/null 2>&1 || true
-          adb -s 127.0.0.1:5555 push "$GITHUB_WORKSPACE/scripts/wrapper-arm64" /data/local/tmp/wrapper >/tmp/wrapper-push.log 2>&1 || true
+          cp -f "$GITHUB_WORKSPACE/scripts/wrapper-arm64" /tmp/wrapper-arm64.bin
+          ls -la /tmp/wrapper-arm64.bin
+          adb -s 127.0.0.1:5555 push /tmp/wrapper-arm64.bin /data/local/tmp/wrapper >/tmp/wrapper-push.log 2>&1 || true
+          echo "push exit=$?"
           adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/wrapper >/dev/null 2>&1 || true
           adb -s 127.0.0.1:5555 root >/tmp/adb-root.log 2>&1 || true
           sleep 2
