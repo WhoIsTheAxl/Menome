@@ -218,6 +218,7 @@ jobs:
         if: always()
         run: |
           set +e
+          mkdir -p gslogs
           # Direct box64 smoke test under Redroid (isolates translator issues
           # from the GameServer bundle).
           rm -rf /tmp/box64test && mkdir -p /tmp/box64test
