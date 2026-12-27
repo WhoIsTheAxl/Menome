@@ -204,16 +204,19 @@ public final class GameServerManager {
                 // Android, where no system glibc exists.
                 if (sBundleDir != null) {
                     String lp = sBundleDir.getAbsolutePath();
+                    // Only box64's guest loader should search the bundle dir.
+                    // Setting host LD_LIBRARY_PATH there lets bionic pick up the
+                    // x86_64 GameServer libs for arm64 box64 dependencies and
+                    // crash before main() runs.
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
-                    pb.environment().put("LD_LIBRARY_PATH", lp);
-                    // Temporarily disable the noatexit preload while diagnosing
-                    // the early SIGSEGV: the Redroid run crashed in 74 ms with
-                    // no box64.log, so check whether the preload itself is the
-                    // trigger before re-enabling it.
-                    // java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
-                    // if (noatexit.exists()) {
-                    //     pb.environment().put("BOX64_LD_PRELOAD", noatexit.getAbsolutePath());
-                    // }
+                    // Preload a no-op __cxa_thread_atexit_impl so the emulated
+                    // glibc's thread-local destructors do not recurse inside
+                    // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
+                    // host LD_PRELOAD) so box64 preloads it into the GUEST.
+                    java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
+                    if (noatexit.exists()) {
+                        pb.environment().put("BOX64_LD_PRELOAD", noatexit.getAbsolutePath());
+                    }
                 }
                 // The box64 build here is Android-native (bionic) and by
                 // default WRAPS glibc libs onto the Android (bionic) native
