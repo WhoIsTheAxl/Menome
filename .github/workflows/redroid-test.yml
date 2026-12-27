@@ -248,6 +248,10 @@ jobs:
           # box64 trace is captured in gs-stdout.log (written by the app process).
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' > gslogs/gs-stdout.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' > gslogs/gs-stdout.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-trace.log 2>/dev/null' > gslogs/box64-trace.log || true
+          echo "=== box64-trace.log (size) ==="; wc -c gslogs/box64-trace.log 2>/dev/null || true
+          echo "=== box64-trace.log (head) ==="; head -30 gslogs/box64-trace.log 2>/dev/null || true
+          echo "=== box64-trace.log (crash markers) ==="; grep -iE "dying with the signal|Emit Signal|Unhandled signal|sigsegv|Out of memory|SIGSEGV|Signal" gslogs/box64-trace.log 2>/dev/null | head -40 || true
           adb -s 127.0.0.1:5555 shell 'for f in /data/user/0/com.sandboxol.blockymods/files/log/game.log /data/user/0/com.sandboxol.blockymods/files/log/app.log; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/applogs.txt || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/game.log 2>/dev/null' > gslogs/game.log || true
           adb -s 127.0.0.1:5555 shell 'echo "=== /proc/net/tcp ==="; cat /proc/net/tcp 2>/dev/null; echo "=== /proc/net/tcp6 ==="; cat /proc/net/tcp6 2>/dev/null; echo "=== /proc/net/udp ==="; cat /proc/net/udp 2>/dev/null; echo "=== /proc/net/udp6 ==="; cat /proc/net/udp6 2>/dev/null' > gslogs/netstat.txt || true

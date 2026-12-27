@@ -231,15 +231,16 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_LOG", "3");
                 pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
-                // Let box64 write its trace to stderr (the default, unbuffered)
-                // instead of routing to stdout. BOX64_TRACE_FILE=stdout made the
-                // fetched asset build open a file named "stdout" in CWD and
-                // produced no captured output. stderr is unbuffered, so the
-                // "dying with the signal" / SHOWSEGV lines survive a crash.
-                // ProcessBuilder merges stderr into the stdout pipe
-                // (redirectErrorStream), and the pump thread tees every line
-                // into gs-stdout.log (written by this app process).
-                // (BOX64_TRACE_FILE intentionally not set.)
+                // Route box64's own trace to a dedicated file in the log dir.
+                // BOX64_TRACE_FILE=stdout previously made the asset build open
+                // a file named "stdout" in CWD and produced no captured output.
+                // An absolute path makes box64 fopen() that file itself, so the
+                // trace survives regardless of stdout/stderr inheritance.
+                if (sLogDir != null) {
+                    try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
+                    pb.environment().put("BOX64_TRACE_FILE",
+                            new java.io.File(sLogDir, "box64-trace.log").getAbsolutePath());
+                }
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
