@@ -133,6 +133,23 @@ if python3 "$REPO/scripts/fetch_release_asset.py" libunbuf.so "$UNBUF"; then
   echo "libunbuf.so injected ($(stat -c%s "$UNBUF") bytes)"
 fi
 
+# --- wrapper (arm64) into nativeLibraryDir ---
+# box64 is shipped as a shared object (no ELF entry point) and cannot be
+# exec'd directly, so ship a tiny arm64 wrapper that dlopen's it and calls
+# box64_main. Extracted into nativeLibraryDir as libwrapper.so.
+echo "== inject libwrapper.so (arm64) =="
+WRAPPER="$REPO/scripts/wrapper-arm64"
+if [ -s "$WRAPPER" ]; then
+  mkdir -p "$BUILD/libtmp3/lib/arm64-v8a"
+  cp -f "$WRAPPER" "$BUILD/libtmp3/lib/arm64-v8a/libwrapper.so"
+  ( cd "$BUILD/libtmp3" && zip -q "$BUILD/patched-unsigned.apk" lib/arm64-v8a/libwrapper.so )
+  unzip -l "$BUILD/patched-unsigned.apk" | grep 'libwrapper.so' > /dev/null \
+    || { echo "FATAL: libwrapper.so missing from APK"; exit 1; }
+  echo "libwrapper.so injected ($(stat -c%s "$WRAPPER") bytes)"
+else
+  echo "WARNING: scripts/wrapper-arm64 missing — GameServer will not start on arm64" >&2
+fi
+
 # --- optional: ship the x86_64 GameServer binary as an asset too ---
 # Keeps a first-boot copy on the device even before the bundle download.
 echo "== inject GameServer (x86_64) asset =="

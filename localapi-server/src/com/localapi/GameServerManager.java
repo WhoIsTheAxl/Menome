@@ -46,6 +46,10 @@ public final class GameServerManager {
     /** Native-library (arm64) name box64 is shipped under so PackageManager
      *  extracts it into nativeLibraryDir (an executable app dir). */
     private static final String BOX64_NATIVE_NAME = "libbox64.so";
+    /** arm64 wrapper executable (dlopen's libbox64.so and calls box64_main).
+     *  Shipped as a native lib so PackageManager extracts it into
+     *  nativeLibraryDir (an executable app dir). */
+    private static final String WRAPPER_NATIVE_NAME = "libwrapper.so";
     /** x86_64 GameServer binary names we accept (in bundle dir or nativeLibraryDir). */
     private static final String[] GS_BINARY_NAMES = new String[]{
             "libgameserver.so", "GameServer", "gameserver", "GameServer-x86_64"};
@@ -189,8 +193,13 @@ public final class GameServerManager {
                 // translator when present. On an x86_64 host (or if a native
                 // arm64 binary is shipped) box64 is absent and we exec the
                 // binary directly.
+                File wrapper = findWrapper(context);
                 java.util.List<String> cmd = new java.util.ArrayList<String>();
-                if (box64 != null) {
+                if (wrapper != null && box64 != null) {
+                    cmd.add(wrapper.getAbsolutePath());
+                    cmd.add(box64.getAbsolutePath());
+                    L.i("gs: using wrapper " + wrapper.getAbsolutePath() + " -> box64 " + box64.getAbsolutePath());
+                } else if (box64 != null) {
                     cmd.add(box64.getAbsolutePath());
                     L.i("gs: using box64 translator " + box64.getAbsolutePath());
                 }
@@ -633,6 +642,29 @@ public final class GameServerManager {
                     try { chmod(f); } catch (Throwable ignored) {}
                     return f;
                 }
+            }
+        }
+        return null;
+    }
+
+    private static File findWrapper(Context context) {
+        try {
+            String nd = context.getApplicationInfo().nativeLibraryDir;
+            if (nd != null) {
+                File f = new File(nd, WRAPPER_NATIVE_NAME);
+                if (f.exists()) {
+                    try { chmod(f); } catch (Throwable ignored) {}
+                    return f;
+                }
+            }
+        } catch (Throwable t) {
+            L.e("gs: wrapper nativeLibraryDir probe failed: " + t);
+        }
+        if (sBundleDir != null) {
+            File f = new File(sBundleDir, WRAPPER_NATIVE_NAME);
+            if (f.exists()) {
+                try { chmod(f); } catch (Throwable ignored) {}
+                return f;
             }
         }
         return null;
