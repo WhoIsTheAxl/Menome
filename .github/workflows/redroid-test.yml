@@ -233,9 +233,13 @@ jobs:
           unzip -o Menome-localapi.apk 'lib/arm64-v8a/libbox64.so' 'lib/arm64-v8a/libunbuf.so' -d /tmp/box64test >/tmp/box64-unzip.log 2>&1 || true
           adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libbox64.so /data/local/tmp/box64 >/tmp/box64-push.log 2>&1 || true
           adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/box64 >/dev/null 2>&1 || true
-          adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libunbuf.so /data/local/tmp/libunbuf.so >/tmp/unbuf-push.log 2>&1 || true
-          adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/libunbuf.so >/dev/null 2>&1 || true
-          adb -s 127.0.0.1:5555 shell 'LD_PRELOAD=/data/local/tmp/libunbuf.so BOX64_LOG=3 BOX64_NOBANNER=0 BOX64_TRACE_FILE=stdout BOX64_SYSINFO_CACHED=1 BOX64_SYSINFO_NCPU=1 BOX64_SYSINFO_CPUNAME="Unknown CPU" BOX64_SYSINFO_FREQUENCY=1000000000 BOX64_SKIP_CNTFRQ=1 /data/local/tmp/box64 -v' > gslogs/box64-direct.log 2>&1 || true
+          adb -s 127.0.0.1:5555 root >/tmp/adb-root.log 2>&1 || true
+          sleep 2
+          adb -s 127.0.0.1:5555 wait-for-device >/dev/null 2>&1 || true
+          adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libunbuf.so /system/lib64/libunbuf.so >/tmp/unbuf-push.log 2>&1 || true
+          adb -s 127.0.0.1:5555 shell chmod 755 /system/lib64/libunbuf.so >/dev/null 2>&1 || true
+          adb -s 127.0.0.1:5555 shell 'LD_PRELOAD=/system/lib64/libunbuf.so BOX64_LOG=3 BOX64_NOBANNER=0 BOX64_TRACE_FILE=stdout BOX64_SYSINFO_CACHED=1 BOX64_SYSINFO_NCPU=1 BOX64_SYSINFO_CPUNAME="Unknown CPU" BOX64_SYSINFO_FREQUENCY=1000000000 BOX64_SKIP_CNTFRQ=1 /data/local/tmp/box64 -v' > gslogs/box64-direct.log 2>&1 || true
+          echo "=== adb root log ==="; cat /tmp/adb-root.log 2>/dev/null || true
           echo "=== unbuf push log ==="; cat /tmp/unbuf-push.log 2>/dev/null || true
           echo "=== unbuf-loaded (direct) ==="; adb -s 127.0.0.1:5555 shell 'cat /data/local/tmp/unbuf-loaded.log 2>/dev/null; cat /storage/emulated/0/SandBoxOL/BlockMan/config/unbuf-loaded.log 2>/dev/null' || true
           echo "=== box64 direct output ==="; cat gslogs/box64-direct.log 2>/dev/null || true
