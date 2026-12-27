@@ -564,3 +564,20 @@ port, not a source swap.
   RakNet against the HTTP API and reports "Connection to the server failed".
 - The client log also shows the map download succeeds, so the failure is only
   in the gameplay-server step.
+
+## 10. Device follow-up: a second SIGSYS (set_robust_list)
+
+- The device GameServer still exited with code 159 (SIGSYS) 2.6 s after launch.
+  `app.log` recorded `gs: process exited code=159 reason=exit_159 runtimeMs=2618`,
+  and `error.log` confirmed the abnormal exit. `box64.log` ended at the
+  `set_robust_list` syscall (273) in the first worker thread, with no result
+  line and no crash marker — i.e. the host kernel sent SIGSYS for that syscall
+  (Android seccomp on this device), killing the process before the result was
+  logged.
+- `set_robust_list` (273) and `get_robust_list` (274) were in box64's syscall
+  table, so box64 called the real host syscall. They are now removed from the
+  table and handled in `x64Syscall_linux` / `my_syscall` by returning
+  `-ENOSYS`; glibc's pthread code tolerates `ENOSYS` and continues without
+  robust mutexes (which are not used under box64 anyway).
+- Rebuilt `libbox64-arm64.so` (22,419,120 bytes) with the change; uploaded to
+  the `menome-assets` release as asset id `949458728` (updated 2026-12-27).
