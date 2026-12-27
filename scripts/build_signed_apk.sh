@@ -123,20 +123,6 @@ else
   echo "WARNING: libbox64-arm64.so unavailable on releases — GameServer will only run on x86_64 hosts" >&2
 fi
 
-# --- unbuffer preload (arm64) into nativeLibraryDir ---
-# Tiny preload lib that calls setbuf(stdout/stderr, NULL) in its constructor.
-# Preloaded into the box64 process so its LOG output is not lost on crash.
-echo "== inject libunbuf.so (arm64) =="
-UNBUF="$BUILD/libunbuf.so"
-if python3 "$REPO/scripts/fetch_release_asset.py" libunbuf.so "$UNBUF"; then
-  mkdir -p "$BUILD/libtmp2/lib/arm64-v8a"
-  cp -f "$UNBUF" "$BUILD/libtmp2/lib/arm64-v8a/libunbuf.so"
-  ( cd "$BUILD/libtmp2" && zip -q "$BUILD/patched-unsigned.apk" lib/arm64-v8a/libunbuf.so )
-  echo "libunbuf.so injected ($(stat -c%s "$UNBUF") bytes)"
-fi
-  echo "WARNING: libbox64-arm64.so unavailable on releases — GameServer will only run on x86_64 hosts" >&2
-fi
-
 # --- optional: ship the x86_64 GameServer binary as an asset too ---
 # Keeps a first-boot copy on the device even before the bundle download.
 echo "== inject GameServer (x86_64) asset =="

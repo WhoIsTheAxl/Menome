@@ -211,18 +211,7 @@ public final class GameServerManager {
                     // and crash before main(). Override it with system paths.
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
                     pb.environment().put("LD_LIBRARY_PATH", "/system/lib64:/vendor/lib64");
-                    // Preload an unbuffered-stdio shim into the box64 host process
-                    // so its BOX64_LOG output is not lost on crash.
-                    String unbufPath = null;
-                    try {
-                        java.io.File uf = new java.io.File(context.getApplicationInfo().nativeLibraryDir, "libunbuf.so");
-                        if (uf.exists()) unbufPath = uf.getAbsolutePath();
-                    } catch (Throwable ignored) {}
-                    if (unbufPath == null && sBundleDir != null) {
-                        java.io.File uf = new java.io.File(sBundleDir, "libunbuf.so");
-                        if (uf.exists()) unbufPath = uf.getAbsolutePath();
-                    }
-                    pb.environment().put("LD_PRELOAD", unbufPath == null ? "" : unbufPath);
+                    pb.environment().put("LD_PRELOAD", "");
                     // Preload a no-op __cxa_thread_atexit_impl so the emulated
                     // glibc's thread-local destructors do not recurse inside
                     // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
