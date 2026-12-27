@@ -231,6 +231,7 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_LOG", "3");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
+                pb.environment().put("BOX64_NOSIGSEGV", "1");
                 pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Route box64's own trace to a dedicated file in the log dir.
@@ -265,6 +266,7 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
+                pb.environment().put("BOX64_NOSIGSEGV", "1");
                 // box64 reads CNTFRQ_EL0 at startup. ARM translators without
                 // that register (Redroid's x86_64 native bridge) raise SIGILL
                 // on it; the patched box64 then uses its software timer.
