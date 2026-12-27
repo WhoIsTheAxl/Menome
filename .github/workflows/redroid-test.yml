@@ -230,10 +230,14 @@ jobs:
           # Direct box64 smoke test under Redroid (isolates translator issues
           # from the GameServer bundle).
           rm -rf /tmp/box64test && mkdir -p /tmp/box64test
-          unzip -o Menome-localapi.apk 'lib/arm64-v8a/libbox64.so' -d /tmp/box64test >/tmp/box64-unzip.log 2>&1 || true
+          unzip -o Menome-localapi.apk 'lib/arm64-v8a/libbox64.so' 'lib/arm64-v8a/libunbuf.so' -d /tmp/box64test >/tmp/box64-unzip.log 2>&1 || true
           adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libbox64.so /data/local/tmp/box64 >/tmp/box64-push.log 2>&1 || true
           adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/box64 >/dev/null 2>&1 || true
-          adb -s 127.0.0.1:5555 shell 'BOX64_LOG=3 BOX64_NOBANNER=0 BOX64_TRACE_FILE=stdout BOX64_SYSINFO_CACHED=1 BOX64_SYSINFO_NCPU=1 BOX64_SYSINFO_CPUNAME="Unknown CPU" BOX64_SYSINFO_FREQUENCY=1000000000 BOX64_SKIP_CNTFRQ=1 /data/local/tmp/box64 -v' > gslogs/box64-direct.log 2>&1 || true
+          adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libunbuf.so /data/local/tmp/libunbuf.so >/tmp/unbuf-push.log 2>&1 || true
+          adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/libunbuf.so >/dev/null 2>&1 || true
+          adb -s 127.0.0.1:5555 shell 'LD_PRELOAD=/data/local/tmp/libunbuf.so BOX64_LOG=3 BOX64_NOBANNER=0 BOX64_TRACE_FILE=stdout BOX64_SYSINFO_CACHED=1 BOX64_SYSINFO_NCPU=1 BOX64_SYSINFO_CPUNAME="Unknown CPU" BOX64_SYSINFO_FREQUENCY=1000000000 BOX64_SKIP_CNTFRQ=1 /data/local/tmp/box64 -v' > gslogs/box64-direct.log 2>&1 || true
+          echo "=== unbuf push log ==="; cat /tmp/unbuf-push.log 2>/dev/null || true
+          echo "=== unbuf-loaded (direct) ==="; adb -s 127.0.0.1:5555 shell 'cat /data/local/tmp/unbuf-loaded.log 2>/dev/null; cat /storage/emulated/0/SandBoxOL/BlockMan/config/unbuf-loaded.log 2>/dev/null' || true
           echo "=== box64 direct output ==="; cat gslogs/box64-direct.log 2>/dev/null || true
           curl -sS --retry 5 --retry-delay 3 --max-time 30 \
             http://127.0.0.1:18080/localapi/diagnostics/maps -o maps.json || true
@@ -255,6 +259,7 @@ jobs:
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-trace.log 2>/dev/null' > gslogs/box64-trace.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-early.log 2>/dev/null' > gslogs/box64-early.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/unbuf-loaded.log 2>/dev/null' > gslogs/unbuf-loaded.log || true
+          adb -s 127.0.0.1:5555 shell 'cat /data/user/0/com.sandboxol.blockymods/files/unbuf-loaded.log 2>/dev/null' > gslogs/unbuf-loaded-private.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64-crash.log 2>/dev/null' > gslogs/box64-crash.log || true
           echo "=== box64-early.log (size) ==="; wc -c gslogs/box64-early.log 2>/dev/null || true
           echo "=== box64-early.log ==="; cat gslogs/box64-early.log 2>/dev/null || true
