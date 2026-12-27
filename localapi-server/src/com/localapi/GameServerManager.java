@@ -241,6 +241,9 @@ public final class GameServerManager {
                 // redirected gs-stdout.log even if the external storage file
                 // cannot be opened. stdout is unbuffered via write().
                 pb.environment().put("BOX64_TRACE_FILE", "stdout");
+                // Prevent any system box64 rc file from overriding our env (e.g.
+                // BOX64_TRACE_FILE) on Redroid.
+                pb.environment().put("BOX64_ENVFILE", "/dev/null");
                 // Interpreter mode only: dynarec mis-translates the emulated
                 // GameServer's C++ exception handling (see SHOWSEGV dump). The
                 // bundle is verified sound by a successful interpreter run.
