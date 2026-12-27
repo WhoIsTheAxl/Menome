@@ -56,7 +56,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2", "libnoatexit.so"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b10"; // + GLIBC_TUNABLES glibc.pthread.rseq=0 (fixes Android 10 seccomp SIGSYS exit 159)
+    private static final String STAGE_VERSION = "g1008-b11"; // + BOX64_LD_PRELOAD noatexit (host LD_PRELOAD crashed box64 early, hiding box64.log)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
@@ -208,10 +208,13 @@ public final class GameServerManager {
                     pb.environment().put("LD_LIBRARY_PATH", lp);
                     // Preload a no-op __cxa_thread_atexit_impl so the emulated
                     // glibc's thread-local destructors do not recurse inside
-                    // box64 and crash with SIGSEGV.
+                    // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
+                    // host LD_PRELOAD) so box64 preloads it into the GUEST;
+                    // host LD_PRELOAD would make bionic try to load an x86_64
+                    // lib into the arm64 box64 process and crash it early.
                     java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
                     if (noatexit.exists()) {
-                        pb.environment().put("LD_PRELOAD", noatexit.getAbsolutePath());
+                        pb.environment().put("BOX64_LD_PRELOAD", noatexit.getAbsolutePath());
                     }
                 }
                 // The box64 build here is Android-native (bionic) and by
