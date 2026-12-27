@@ -56,7 +56,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b9"; // + eh_pool disable: GLIBCXX_TUNABLES obj_count=0 + box64 AT_SECURE=0 (fixes real-device SIGSEGV)
+    private static final String STAGE_VERSION = "g1008-b10"; // + GLIBC_TUNABLES glibc.pthread.rseq=0 (fixes Android 10 seccomp SIGSYS exit 159)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
@@ -237,6 +237,11 @@ public final class GameServerManager {
                 // and box64 is patched to report AT_SECURE=0 so secure_getenv
                 // reads this value.
                 pb.environment().put("GLIBCXX_TUNABLES", "glibcxx.eh_pool.obj_count=0");
+                // glibc 2.34+ registers the rseq (restartable sequences) syscall
+                // at startup/thread creation. Android 10's (EMUI 10.1) seccomp
+                // filter does not allow rseq and kills the process with SIGSYS
+                // (exit 159). Disable rseq registration so glibc never calls it.
+                pb.environment().put("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
                 pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
