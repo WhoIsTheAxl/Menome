@@ -206,16 +206,14 @@ public final class GameServerManager {
                     String lp = sBundleDir.getAbsolutePath();
                     pb.environment().put("BOX64_LD_LIBRARY_PATH", lp);
                     pb.environment().put("LD_LIBRARY_PATH", lp);
-                    // Preload a no-op __cxa_thread_atexit_impl so the emulated
-                    // glibc's thread-local destructors do not recurse inside
-                    // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
-                    // host LD_PRELOAD) so box64 preloads it into the GUEST;
-                    // host LD_PRELOAD would make bionic try to load an x86_64
-                    // lib into the arm64 box64 process and crash it early.
-                    java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
-                    if (noatexit.exists()) {
-                        pb.environment().put("BOX64_LD_PRELOAD", noatexit.getAbsolutePath());
-                    }
+                    // Temporarily disable the noatexit preload while diagnosing
+                    // the early SIGSEGV: the Redroid run crashed in 74 ms with
+                    // no box64.log, so check whether the preload itself is the
+                    // trigger before re-enabling it.
+                    // java.io.File noatexit = new java.io.File(sBundleDir, "libnoatexit.so");
+                    // if (noatexit.exists()) {
+                    //     pb.environment().put("BOX64_LD_PRELOAD", noatexit.getAbsolutePath());
+                    // }
                 }
                 // The box64 build here is Android-native (bionic) and by
                 // default WRAPS glibc libs onto the Android (bionic) native
@@ -224,7 +222,7 @@ public final class GameServerManager {
                 // the bundled x86_64 glibc libs to be EMULATED instead.
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
-                pb.environment().put("BOX64_LOG", "2");
+                pb.environment().put("BOX64_LOG", "3");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Redirect ALL box64 diagnostics to a file in the log dir. The
                 // stdout pipe is unreliable on Android (box64 writes via raw
@@ -267,6 +265,15 @@ public final class GameServerManager {
                 sExitTimeMs = 0;
                 sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
+                // Capture the child's stdout/stderr to an app-private file.
+                // box64 may crash before it opens BOX64_TRACE_FILE, and its
+                // stdio is block-buffered, so this file is the only reliable
+                // early diagnostic.
+                if (sLogDir != null) {
+                    try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
+                    pb.redirectOutput(new java.io.File(sLogDir, "gs-stdout.log"));
+                    pb.redirectErrorStream(true);
+                }
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {
