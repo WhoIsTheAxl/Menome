@@ -237,10 +237,15 @@ public final class GameServerManager {
                 // redirectErrorStream may not capture), and stdio buffering can
                 // lose the "dying with the signal" message on crash. A trace
                 // file is flushed per write and survives process death.
-                // Write the box64 trace to stdout so it lands in the
-                // redirected gs-stdout.log even if the external storage file
-                // cannot be opened. stdout is unbuffered via write().
-                pb.environment().put("BOX64_TRACE_FILE", "stdout");
+                // Write the box64 trace to a file in the log dir so it survives
+                // process death and is not lost to stdio/FUSE buffering. The
+                // diagnostics step pulls this file by name.
+                if (sLogDir != null) {
+                    pb.environment().put("BOX64_TRACE_FILE",
+                            new java.io.File(sLogDir, "box64.log").getAbsolutePath());
+                } else {
+                    pb.environment().put("BOX64_TRACE_FILE", "stdout");
+                }
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
