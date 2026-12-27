@@ -107,18 +107,24 @@ jobs:
       - name: Wait for Android boot
         run: |
           set +e
-          for i in $(seq 1 60); do
-            adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
-            if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
-              echo "Android booted after ${i} attempts"
-              adb -s 127.0.0.1:5555 shell logcat -G 16M >/dev/null 2>&1 || true
-              exit 0
-            fi
-            sleep 5
+          for attempt in 1 2 3; do
+            for i in $(seq 1 60); do
+              adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+              if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
+                echo "Android booted after ${i} attempts (try ${attempt})"
+                adb -s 127.0.0.1:5555 shell logcat -G 16M >/dev/null 2>&1 || true
+                exit 0
+              fi
+              sleep 5
+            done
+            echo "Android did NOT boot in time (try ${attempt})"
+            docker logs redroid 2>&1 | tail -30
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            docker rm -f redroid >/dev/null 2>&1 || true
+            sleep 10
+            docker run -d --name redroid --privileged -p 5555:5555 ${{ matrix.image }}
+            sleep 15
           done
-          echo "Android did NOT boot in time"
-          docker logs redroid 2>&1 | tail -50
-          exit 1
 
       - name: Install APK on Redroid
         run: |
@@ -276,7 +282,7 @@ jobs:
       - name: Capture logcat (always)
         if: always()
         run: |
-          adb -s 127.0.0.1:5555 logcat -d > logcat.txt 2>&1 || true
+          timeout 60 adb -s 127.0.0.1:5555 logcat -d > logcat.txt 2>&1 || true
           echo "=== LocalAPI lines ==="
           grep -i "LocalAPI" logcat.txt | tail -60 || true
           echo "=== FATAL exceptions ==="
