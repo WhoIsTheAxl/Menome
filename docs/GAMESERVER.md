@@ -610,4 +610,20 @@ port, not a source swap.
 - HarmonyOS blocks clone carrying CLONE_NEW* namespace flags. box64 now masks
   these flags in both clone paths so the host clone never receives them.
 - Rebuilt `libbox64-arm64.so` (22,419,056 bytes); uploaded as asset id
-  `949533084` (updated 2026-12-27).
+  `950411129` (updated 2026-12-27).
+
+## 14. SIGSYS safety net (HarmonyOS seccomp)
+
+- HarmonyOS seccomp blocks syscalls with `SIGSYS` (`SECCOMP_RET_TRAP`), not
+  `ENOSYS`. box64 now installs a host-level `SIGSYS` handler
+  (`my_box64sigsys_handler`) that detects seccomp traps (`si_code == SYS_SECCOMP`)
+  and converts them to `-ENOSYS` by setting the return-value register in the
+  signal context, so the blocked syscall appears to fail with `ENOSYS` and
+  callers fall back instead of dying.
+- The handler is reinstalled by a background thread every 50 ms, and guest
+  `sigaction`/`signal` for `SIGSYS` no longer touches the host handler, so
+  runtimes cannot overwrite the safety net.
+- `setreuid` (113) and `setregid` (114) are uncatchable (their SIGSYS does not
+  invoke handlers); they keep their source-level `-ENOSYS` handling in the
+  syscall table.
+- Rebuilt `libbox64-arm64.so` (asset id `950633343`, 22,419,952 bytes) with the SIGSYS safety net (now converts any SIGSYS to -ENOSYS and logs to sigsys.log).
