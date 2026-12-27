@@ -229,6 +229,8 @@ public final class GameServerManager {
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
                 pb.environment().put("BOX64_LOG", "3");
+                pb.environment().put("BOX64_TRACE", "1");
+                pb.environment().put("BOX64_TRACE_INIT", "1");
                 pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
                 // Route box64's own trace to a dedicated file in the log dir.
