@@ -214,9 +214,12 @@ public final class GameServerManager {
                     String unbufPath = null;
                     try {
                         java.io.File uf = new java.io.File(context.getApplicationInfo().nativeLibraryDir, "libunbuf.so");
+                        L.i("gs: nativeLibraryDir=" + context.getApplicationInfo().nativeLibraryDir);
+                        L.i("gs: libunbuf.so exists=" + uf.exists() + " path=" + uf.getAbsolutePath() + " size=" + (uf.exists() ? uf.length() : -1));
                         if (uf.exists()) unbufPath = uf.getAbsolutePath();
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) { L.e("gs: unbuf probe failed: " + t); }
                     pb.environment().put("LD_PRELOAD", unbufPath == null ? "" : unbufPath);
+                    L.i("gs: LD_PRELOAD=" + (unbufPath == null ? "" : unbufPath));
                     // Preload a no-op __cxa_thread_atexit_impl so the emulated
                     // glibc's thread-local destructors do not recurse inside
                     // box64 and crash with SIGSEGV. Use BOX64_LD_PRELOAD (not
