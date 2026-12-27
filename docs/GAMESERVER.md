@@ -594,3 +594,13 @@ port, not a source swap.
   syscall table, so they already fall through to -ENOSYS.
 - Rebuilt `libbox64-arm64.so` (22,419,120 bytes); uploaded as asset id
   `949479233` (updated 2026-12-27).
+
+## 12. Further HarmonyOS quirks: setreuid/setregid and epoll_pwait2
+
+- setreuid (113) and setregid (114): on HarmonyOS these are unimplemented and
+  their SIGSYS does not trigger any C-level handler, so the process is killed
+  outright. They now return -ENOSYS in box64.
+- epoll_pwait2 (441): HarmonyOS blocks it (Rust mio hits SIGSYS). box64 now
+  returns -ENOSYS so callers fall back to epoll_pwait.
+- Rebuilt `libbox64-arm64.so` (22,419,056 bytes); uploaded as asset id
+  `949521119` (updated 2026-12-27).
