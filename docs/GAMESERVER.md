@@ -604,3 +604,10 @@ port, not a source swap.
   returns -ENOSYS so callers fall back to epoll_pwait.
 - Rebuilt `libbox64-arm64.so` (22,419,056 bytes); uploaded as asset id
   `949521119` (updated 2026-12-27).
+
+## 13. Namespace flags in clone (HarmonyOS)
+
+- HarmonyOS blocks clone carrying CLONE_NEW* namespace flags. box64 now masks
+  these flags in both clone paths so the host clone never receives them.
+- Rebuilt `libbox64-arm64.so` (22,419,056 bytes); uploaded as asset id
+  `949533084` (updated 2026-12-27).
