@@ -263,6 +263,13 @@ public final class GameServerManager {
                 // that register (Redroid's x86_64 native bridge) raise SIGILL
                 // on it; the patched box64 then uses its software timer.
                 pb.environment().put("BOX64_SKIP_CNTFRQ", "1");
+                // Redroid's /proc/cpuinfo may lack the fields box64 parses for
+                // the CPU name (NULL cpuname -> strstr(NULL) SIGSEGV before any
+                // log is written). Feed cached sysinfo to skip that parsing.
+                pb.environment().put("BOX64_SYSINFO_CACHED", "1");
+                pb.environment().put("BOX64_SYSINFO_NCPU", "1");
+                pb.environment().put("BOX64_SYSINFO_CPUNAME", "Unknown CPU");
+                pb.environment().put("BOX64_SYSINFO_FREQUENCY", "1000000000");
                 // Reset per-launch lifecycle state.
                 sExited = false;
                 sDyingWithSignal = false;
