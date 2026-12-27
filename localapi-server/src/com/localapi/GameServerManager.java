@@ -237,20 +237,12 @@ public final class GameServerManager {
                 // redirectErrorStream may not capture), and stdio buffering can
                 // lose the "dying with the signal" message on crash. A trace
                 // file is flushed per write and survives process death.
-                // Write the box64 trace to a file inside the (app-private)
-                // bundle dir. External storage (FUSE) cannot be opened by the
-                // translated process, and stdout/stderr are not captured, so an
-                // app-private path is the only reliable sink. The diagnostics
-                // step pulls it via run-as.
-                if (sBundleDir != null) {
-                    pb.environment().put("BOX64_TRACE_FILE",
-                            new java.io.File(sBundleDir, "box64.log").getAbsolutePath());
-                } else if (sLogDir != null) {
-                    pb.environment().put("BOX64_TRACE_FILE",
-                            new java.io.File(sLogDir, "box64.log").getAbsolutePath());
-                } else {
-                    pb.environment().put("BOX64_TRACE_FILE", "stdout");
-                }
+                // Route box64 diagnostics to stdout. The child's stdout is
+                // piped and captured by GameServerManager into gs-stdout.log
+                // (written by the app process, so external storage/FUSE is not
+                // an issue). An app-private trace file could not be read back
+                // without run-as (non-debuggable APK).
+                pb.environment().put("BOX64_TRACE_FILE", "stdout");
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
@@ -292,24 +284,31 @@ public final class GameServerManager {
                 sExitTimeMs = 0;
                 sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
-                // Capture the child's stdout/stderr to an app-private file.
-                // box64 may crash before it opens BOX64_TRACE_FILE, and its
-                // stdio is block-buffered, so this file is the only reliable
-                // early diagnostic.
-                if (sLogDir != null) {
-                    try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
-                    pb.redirectOutput(new java.io.File(sLogDir, "gs-stdout.log"));
-                    pb.redirectErrorStream(true);
-                }
+                // Capture the child's stdout/stderr. box64's trace is routed
+                // to stdout (BOX64_TRACE_FILE=stdout); the GameServer also
+                // writes its own lines there. The pump thread below tees every
+                // line into gs-stdout.log (written by this app process, so the
+                // file is readable without run-as) and detects crash markers.
+                pb.redirectErrorStream(true);
                 sProcess = pb.start();
                 final Process p = sProcess;
                 Thread pump = new Thread(() -> {
+                    java.io.File outFile = (sLogDir != null)
+                            ? new java.io.File(sLogDir, "gs-stdout.log") : null;
+                    java.io.PrintWriter out = null;
                     try {
+                        if (outFile != null) {
+                            try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
+                            out = new java.io.PrintWriter(
+                                    new java.io.BufferedWriter(
+                                            new java.io.FileWriter(outFile, false)), true);
+                        }
                         java.io.BufferedReader r = new java.io.BufferedReader(
                                 new java.io.InputStreamReader(p.getInputStream()));
                         String line;
                         while ((line = r.readLine()) != null) {
                             L.gs(line);
+                            if (out != null) { out.println(line); out.flush(); }
                             if (line.contains("dying with the signal")) {
                                 sDyingWithSignal = true;
                                 sExited = true;
@@ -320,6 +319,7 @@ public final class GameServerManager {
                             }
                         }
                     } catch (Throwable ignored) {}
+                    finally { if (out != null) try { out.close(); } catch (Throwable ignored) {} }
                 }, "LocalApiGsPump");
                 pump.setDaemon(true);
                 pump.start();

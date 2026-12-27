@@ -161,7 +161,7 @@ jobs:
               RESULT=exited; break
             fi
             # A box64 crash marker in the trace file (flushed per write).
-            if adb -s 127.0.0.1:5555 shell 'grep -E "SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' | grep -q .; then
+            if adb -s 127.0.0.1:5555 shell 'grep -E "SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' | grep -q .; then
               RESULT=crash; break
             fi
             # RakNet listen port 31108 = 0x7984. The engine uses RakNet over UDP,
@@ -245,13 +245,8 @@ jobs:
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/server.log 2>/dev/null' > gslogs/server.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/client.log 2>/dev/null' > gslogs/client.log || true
           adb -s 127.0.0.1:5555 shell 'for f in /storage/emulated/0/SandBoxOL/BlockMan/config/LordLog*.txt; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/lordlog.txt || true
-          # box64 trace file (BOX64_TRACE_FILE) — primary crash diagnostic.
-          # Written into the app-private bundle dir (external storage is not
-          # openable by the translated process), so pull via run-as first.
-          adb -s 127.0.0.1:5555 shell 'run-as com.sandboxol.blockymods cat /data/user/0/com.sandboxol.blockymods/files/gameserver-bundle/box64.log 2>/dev/null' > gslogs/box64.log || true
-          if [ ! -s gslogs/box64.log ]; then
-            adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/box64.log 2>/dev/null' > gslogs/box64.log || true
-          fi
+          # box64 trace is captured in gs-stdout.log (written by the app process).
+          adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' > gslogs/gs-stdout.log || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' > gslogs/gs-stdout.log || true
           adb -s 127.0.0.1:5555 shell 'for f in /data/user/0/com.sandboxol.blockymods/files/log/game.log /data/user/0/com.sandboxol.blockymods/files/log/app.log; do [ -f "$f" ] && echo "===== $f =====" && cat "$f"; done 2>/dev/null' > gslogs/applogs.txt || true
           adb -s 127.0.0.1:5555 shell 'cat /storage/emulated/0/SandBoxOL/BlockMan/config/game.log 2>/dev/null' > gslogs/game.log || true
@@ -261,10 +256,10 @@ jobs:
           echo "=== lordlog.txt (tail) ==="; tail -40 gslogs/lordlog.txt 2>/dev/null || true
           echo "=== client.log (tail) ==="; tail -40 gslogs/client.log 2>/dev/null || true
           echo "=== game.log (tail) ==="; tail -40 gslogs/game.log 2>/dev/null || true
-          echo "=== box64.log (size) ==="; wc -c gslogs/box64.log 2>/dev/null || true
-          echo "=== box64.log (head) ==="; head -12 gslogs/box64.log 2>/dev/null || true
-          echo "=== box64.log (tail) ==="; tail -80 gslogs/box64.log 2>/dev/null || true
-          echo "=== box64 crash markers ==="; grep -iE "dying with the signal|Emit Signal|Unhandled signal|sigsegv|Out of memory|SIGSEGV" gslogs/box64.log 2>/dev/null | head -40 || true
+          echo "=== gs-stdout.log (size) ==="; wc -c gslogs/gs-stdout.log 2>/dev/null || true
+          echo "=== gs-stdout.log (head) ==="; head -12 gslogs/gs-stdout.log 2>/dev/null || true
+          echo "=== gs-stdout.log (tail) ==="; tail -80 gslogs/gs-stdout.log 2>/dev/null || true
+          echo "=== gs-stdout crash markers ==="; grep -iE "dying with the signal|Emit Signal|Unhandled signal|sigsegv|Out of memory|SIGSEGV" gslogs/gs-stdout.log 2>/dev/null | head -40 || true
           echo "=== client match markers ==="; grep -iE "onDownloadMapSuccess|begin to connect to game server|initGame|emConnectFailed|connectServer" gslogs/client.log 2>/dev/null | tail -20 || true
           echo "=== maps.json ==="; cat maps.json 2>/dev/null || true; echo
           echo "=== gs.json ==="; cat gs.json 2>/dev/null || true; echo
@@ -315,10 +310,10 @@ jobs:
           if grep -qi "MAP_LOOKUP_MISS" logcat.txt; then
             echo "FAIL: map lookup miss detected"; exit 1
           fi
-          if grep -qiE "SIGSEGV|dying with the signal|Emit Signal" gslogs/box64.log 2>/dev/null; then
+          if grep -qiE "SIGSEGV|dying with the signal|Emit Signal" gslogs/gs-stdout.log 2>/dev/null; then
             echo "FAIL: box64 reported a crash (box64.log)"; exit 1
           fi
-          if grep -q "Out of memory (12)" gslogs/box64.log 2>/dev/null; then
+          if grep -q "Out of memory (12)" gslogs/gs-stdout.log 2>/dev/null; then
             echo "FAIL: huge mmap ENOMEM signature in box64.log (Bind-Now IFUNC bug)"; exit 1
           fi
           python3 - <<'PY'
