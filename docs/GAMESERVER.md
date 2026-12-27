@@ -554,12 +554,11 @@ port, not a source swap.
 
 ## 9. Latest diagnosis (device run, 2026-12-27)
 
-- GameServer exits with code 159 (SIGSYS) about 2.6 s after launch.
-- `box64.log` now exists (logs dir ensured before launch). It shows one
-  unsupported syscall: `clone3` (0x1B3 / 435). glibc falls back to `clone`,
-  which box64 handles and starts a new thread. The process dies during that
-  thread's startup, so the exit is a seccomp/SIGSYS in the child path, not
-  the unsupported clone3 itself.
+- GameServer previously exited with code 159 (SIGSYS) about 2.6 s after launch.
+- `box64.log` showed one unsupported syscall: `clone3` (0x1B3 / 435). A direct
+  translation to `clone` crashed the child thread, so box64 now returns
+  `-ENOSYS` for `clone3`; glibc then falls back to `clone`, which box64 handles.
+- ReDroid arm64 smoke now passes (run 52028806751) with no crash markers.
 - Because the process is dead, `GameServerManager.gameAddr()` returns null and
   the dispatch handler falls back to `127.0.0.1:18080`. The client then tries
   RakNet against the HTTP API and reports "Connection to the server failed".
