@@ -93,11 +93,16 @@ jobs:
           sudo apt-get install -y -qq android-tools-adb
           (sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true)
           if [ ! -e /dev/binder ]; then
-            echo "binder node missing after modprobe; reloading with devices"
-            cat /sys/module/binder_linux/parameters/devices 2>/dev/null || true
-            sudo rmmod binder_linux 2>/dev/null || true
-            sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true
-            sleep 1
+            # Ubuntu 24.04 (kernel 6.x) is binderfs-only: the devices= module
+            # parameter creates no misc nodes; mount binderfs and pass its
+            # device nodes into the container.
+            sudo mkdir -p /dev/binderfs
+            if grep -q binder /proc/filesystems; then
+              sudo mount -t binder binder /dev/binderfs || true
+            fi
+            if [ -d /dev/binderfs ]; then
+              sudo chmod 666 /dev/binderfs/binder* 2>/dev/null || true
+            fi
           fi
           for n in binder hwbinder vndbinder; do
             if [ ! -e /dev/$n ]; then
@@ -105,12 +110,20 @@ jobs:
               if [ -n "$m" ]; then sudo mknod -m 666 /dev/$n c 10 "$m" || true; fi
             fi
           done
-          ls -l /dev/binder* || true
+          DEV_ARGS=""
+          for n in binder hwbinder vndbinder; do
+            if [ -e /dev/binderfs/$n ]; then
+              DEV_ARGS="$DEV_ARGS --device /dev/binderfs/$n:/dev/$n"
+            fi
+          done
+          echo "REDROID_DEV_ARGS=$DEV_ARGS" >> "$GITHUB_ENV"
+          ls -l /dev/binder* /dev/binderfs 2>/dev/null || true
           grep -i binder /proc/misc || true
+          grep binder /proc/filesystems || true
 
       - name: Start Redroid
         run: |
-          docker run -d --name redroid --privileged -p 5555:5555 \
+          docker run -d --name redroid --privileged -p 5555:5555 $REDROID_DEV_ARGS \
             ${{ matrix.image }}
           # give the container a moment to expose adb
           sleep 10
@@ -138,13 +151,15 @@ jobs:
             ls -l /dev/binder* > gslogs/binder-dev.txt 2>&1 || true
             cat /sys/module/binder_linux/parameters/devices > gslogs/binder-param.txt 2>&1 || true
             grep -i binder /proc/misc > gslogs/proc-misc.txt 2>&1 || true
-            dmesg | tail -100 > gslogs/dmesg.txt 2>&1 || true
+            sudo dmesg | tail -100 > gslogs/dmesg.txt 2>&1 || true
+            ls -l /dev/binderfs > gslogs/binderfs-ls.txt 2>&1 || true
+            grep binder /proc/filesystems > gslogs/filesystems.txt 2>&1 || true
             docker inspect redroid > gslogs/docker-inspect.json 2>&1 || true
             timeout 10 adb devices > gslogs/adb-devices.txt 2>&1 || true
             if [ "$attempt" = "3" ]; then exit 1; fi
             docker rm -f redroid >/dev/null 2>&1 || true
             sleep 10
-            docker run -d --name redroid --privileged -p 5555:5555 ${{ matrix.image }}
+            docker run -d --name redroid --privileged -p 5555:5555 $REDROID_DEV_ARGS ${{ matrix.image }}
             sleep 15
           done
 
