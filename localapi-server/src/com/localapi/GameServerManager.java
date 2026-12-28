@@ -245,23 +245,12 @@ public final class GameServerManager {
                 // the bundled x86_64 glibc libs to be EMULATED instead.
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
-                pb.environment().put("BOX64_LOG", "2");
-                pb.environment().put("BOX64_TRACE", "1");
+                pb.environment().put("BOX64_LOG", "1");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
                 pb.environment().put("BOX64_NOBANNER", "0");
                 pb.environment().put("BOX64_DLSYM_ERROR", "1");
-                // Route box64's own trace to a dedicated file in the log dir.
-                // BOX64_TRACE_FILE=stdout previously made the asset build open
-                // a file named "stdout" in CWD and produced no captured output.
-                // An absolute path makes box64 fopen() that file itself, so the
-                // trace survives regardless of stdout/stderr inheritance.
-                if (sLogDir != null) {
-                    try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
-                    pb.environment().put("BOX64_TRACE_FILE",
-                            new java.io.File(sLogDir, "box64-trace.log").getAbsolutePath());
-                }
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
@@ -414,7 +403,29 @@ public final class GameServerManager {
 
     /** Dispatch.gaddr target while the gameplay server runs. */
     public static String gameAddr() {
-        return isAlive() ? ("127.0.0.1:" + GAME_PORT) : null;
+        if (isAlive()) return "127.0.0.1:" + GAME_PORT;
+        // Another app process may own the monitor and GameServer (this one
+        // stood by in startIfPossible). The game port is the same loopback
+        // address, so dispatch must not fall back to the HTTP API port.
+        if (MonitorServer.probe()) return "127.0.0.1:" + GAME_PORT;
+        return null;
+    }
+
+    /** Wait up to timeoutMs for the gameplay server to exist, then return
+     *  its address (or null if it still is not started). The game client
+     *  only retries a short time, so a dispatch that arrives during the
+     *  bundle staging or Box64 startup must not get the HTTP port. */
+    public static String awaitGameAddr(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (true) {
+            String a = gameAddr();
+            if (a != null) return a;
+            if (System.currentTimeMillis() >= deadline) return null;
+            try { Thread.sleep(500); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return gameAddr();
+            }
+        }
     }
 
     /** Push this user's room attributes after a dispatch was served. */
