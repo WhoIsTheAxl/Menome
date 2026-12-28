@@ -101,7 +101,8 @@ jobs:
               sudo mount -t binder binder /dev/binderfs || true
             fi
             if [ -d /dev/binderfs ]; then
-              sudo chmod 666 /dev/binderfs/binder* 2>/dev/null || true
+              sudo chmod 666 /dev/binderfs/binder /dev/binderfs/binder-control \\
+                /dev/binderfs/hwbinder /dev/binderfs/vndbinder 2>/dev/null || true
             fi
           fi
           for n in binder hwbinder vndbinder; do
@@ -124,7 +125,7 @@ jobs:
       - name: Start Redroid
         run: |
           docker run -d --name redroid --privileged -p 5555:5555 $REDROID_DEV_ARGS \
-            ${{ matrix.image }}
+            ${{ matrix.image }} androidboot.use_memfd=1
           # give the container a moment to expose adb
           sleep 10
           docker logs redroid 2>&1 | tail -20 || true
@@ -152,6 +153,7 @@ jobs:
             cat /sys/module/binder_linux/parameters/devices > gslogs/binder-param.txt 2>&1 || true
             grep -i binder /proc/misc > gslogs/proc-misc.txt 2>&1 || true
             sudo dmesg | tail -100 > gslogs/dmesg.txt 2>&1 || true
+            docker exec redroid logcat -d 2>&1 | tail -200 > gslogs/container-logcat.txt || true
             ls -l /dev/binderfs > gslogs/binderfs-ls.txt 2>&1 || true
             grep binder /proc/filesystems > gslogs/filesystems.txt 2>&1 || true
             docker inspect redroid > gslogs/docker-inspect.json 2>&1 || true
@@ -159,7 +161,7 @@ jobs:
             if [ "$attempt" = "3" ]; then exit 1; fi
             docker rm -f redroid >/dev/null 2>&1 || true
             sleep 10
-            docker run -d --name redroid --privileged -p 5555:5555 $REDROID_DEV_ARGS ${{ matrix.image }}
+            docker run -d --name redroid --privileged -p 5555:5555 $REDROID_DEV_ARGS ${{ matrix.image }} androidboot.use_memfd=1
             sleep 15
           done
 
