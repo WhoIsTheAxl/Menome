@@ -207,7 +207,7 @@ jobs:
               RESULT=exited; break
             fi
             # A box64 crash marker in the trace file (flushed per write).
-            if adb -s 127.0.0.1:5555 shell 'grep -E "SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' | grep -q .; then
+            if adb -s 127.0.0.1:5555 shell 'grep -E "(^|[^A-Za-z])SIGSEGV|dying with the signal|Emit Signal" /storage/emulated/0/SandBoxOL/BlockMan/config/gs-stdout.log 2>/dev/null' | grep -q .; then
               RESULT=crash; break
             fi
             # RakNet listen port 31108 = 0x7984. The engine uses RakNet over UDP,
@@ -395,7 +395,7 @@ jobs:
           if grep -qi "MAP_LOOKUP_MISS" logcat.txt; then
             echo "FAIL: map lookup miss detected"; exit 1
           fi
-          if grep -qiE "SIGSEGV|dying with the signal|Emit Signal" gslogs/gs-stdout.log 2>/dev/null; then
+          if grep -qiE "(^|[^A-Za-z])SIGSEGV|dying with the signal|Emit Signal" gslogs/gs-stdout.log 2>/dev/null; then
             echo "FAIL: box64 reported a crash (box64.log)"; exit 1
           fi
           if grep -q "Out of memory (12)" gslogs/gs-stdout.log 2>/dev/null; then

@@ -176,6 +176,11 @@ public final class GameServerManager {
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
                 writeServerConfig(cfg);
+                // The runtime bundle has no engineVersion.json, so the server
+                // uses its 10000 default and the client (engine 10068) rejects
+                // the version check. Write the matching engine version.
+                writeText(new File(sBundleDir, "engineVersion.json"),
+                        "{\"engineVersion\":10068,\"useCmd\":\"false\",\"logLevel\":\"info\"}");
                 // dev/server/src/main.cpp has two config paths: argc==1 opens
                 // serverConfig.json and reads the capitalised production schema
                 // (gameId/gameIp/serverPort/monitorAddr/mapID/...), while argc>1
@@ -270,7 +275,7 @@ public final class GameServerManager {
                 // filter does not allow rseq and kills the process with SIGSYS
                 // (exit 159). Disable rseq registration so glibc never calls it.
                 pb.environment().put("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
-                pb.environment().put("BOX64_DYNAREC", "0");
+                pb.environment().put("BOX64_DYNAREC", "1");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
@@ -291,7 +296,7 @@ public final class GameServerManager {
                 sExitCode = 0;
                 sExitReason = "running";
                 sExitTimeMs = 0;
-                sBox64Mode = (box64 != null) ? "interpreter" : "native";
+                sBox64Mode = (box64 != null) ? "dynarec" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
                 // Java opens the file (it has permission to external storage),
