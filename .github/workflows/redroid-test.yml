@@ -101,8 +101,7 @@ jobs:
               sudo mount -t binder binder /dev/binderfs || true
             fi
             if [ -d /dev/binderfs ]; then
-              sudo chmod 666 /dev/binderfs/binder /dev/binderfs/binder-control \\
-                /dev/binderfs/hwbinder /dev/binderfs/vndbinder 2>/dev/null || true
+              sudo chmod 666 /dev/binderfs/binder /dev/binderfs/binder-control /dev/binderfs/hwbinder /dev/binderfs/vndbinder 2>/dev/null || true
             fi
           fi
           for n in binder hwbinder vndbinder; do
