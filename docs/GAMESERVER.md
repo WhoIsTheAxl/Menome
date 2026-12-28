@@ -487,6 +487,31 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
     positive FS offsets and needs the box64 block. **[V] build exit 0; [I]
     for run.**
 
+## 8.6 ReDroid run of asset 956982098 (Dec 28 2026)
+
+- The Redroid container boot now works on the `ubuntu-24.04-arm` runner.
+  The workflow bind-mounts the real binderfs device nodes (`binder`,
+  `hwbinder`, `vndbinder`) into the container. Docker `--device` creates new
+  nodes by major and minor, and those copies cannot be opened for binderfs.
+  Before this fix every Android service aborted with
+  `Binder driver could not be opened`.
+- The new box64 asset (id `956982098`, sha256
+  `cea184a7197c4e852a9c0feb27f32c37b4054e275f34e6817d8b4091384c8d84`)
+  sets `_dl_tls_static_size` = 0x1080 instead of 1024. With 1024 glibc
+  put the new thread stack top inside the pthread TCB, so the new thread
+  stack overwrote the TCB and rseq area; a new thread crashed at libc
+  `clock_nanosleep` (IP +0xc8). With 0x1080 the new thread stack starts
+  below the TCB.
+- The latest smoke run (52249895187) still fails the GameServer listen
+  step (`wait_result` `RESULT=exited`). Android boots, the client installs
+  and launches, GameServer starts (wrapper main reached, LordLog init
+  lines, client connects to the local API at 127.0.0.1:18080), but
+  GameServer later exits with a guest SIGSEGV inside GameServer's own
+  x86 code (`_ZN4LORD12MallocBinned4FreeEPv` in the box64 trace). The
+  GameServer smoke is not passed yet.
+- The clone syscall child still gets its own box64 TLS block with the
+  glibc TCB self pointer and guards copied (see 8.5).
+
 ## 9. Runtime bundle (gameserver-runtime-g1008.tar.gz)
 
 Uploaded to the `menome-assets` release as `gameserver-runtime-g1008.tar.gz`
