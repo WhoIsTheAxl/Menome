@@ -285,6 +285,7 @@ jobs:
           timeout 15 adb -s 127.0.0.1:5555 root >/tmp/adb-root.log 2>&1 || true
           sleep 2
           timeout 20 adb -s 127.0.0.1:5555 wait-for-device >/dev/null 2>&1 || true
+          adb -s 127.0.0.1:5555 forward tcp:18080 tcp:18080 >/tmp/adb-forward2.log 2>&1 || true
           adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libunbuf.so /system/lib64/libunbuf.so >/tmp/unbuf-push.log 2>&1 || true
           adb -s 127.0.0.1:5555 shell chmod 755 /system/lib64/libunbuf.so >/dev/null 2>&1 || true
           echo "=== wrapper push log ==="; cat /tmp/wrapper-push.log 2>/dev/null || true
