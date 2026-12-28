@@ -105,18 +105,24 @@ jobs:
       - name: Wait for Android boot
         run: |
           set +e
+          mkdir -p gslogs
           for attempt in 1 2 3; do
             for i in $(seq 1 60); do
-              adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
-              if adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
+              timeout 10 adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+              if timeout 10 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then
                 echo "Android booted after ${i} attempts (try ${attempt})"
-                adb -s 127.0.0.1:5555 shell logcat -G 16M >/dev/null 2>&1 || true
+                timeout 10 adb -s 127.0.0.1:5555 shell logcat -G 16M >/dev/null 2>&1 || true
                 exit 0
               fi
               sleep 5
             done
             echo "Android did NOT boot in time (try ${attempt})"
-            docker logs redroid 2>&1 | tail -30
+            docker logs redroid > "gslogs/docker-boot-${attempt}.log" 2>&1 || true
+            tail -40 "gslogs/docker-boot-${attempt}.log" || true
+            docker ps -a > gslogs/docker-ps.txt 2>&1 || true
+            lsmod > gslogs/lsmod.txt 2>&1 || true
+            ls -l /dev/binder* > gslogs/binder-dev.txt 2>&1 || true
+            timeout 10 adb devices > gslogs/adb-devices.txt 2>&1 || true
             if [ "$attempt" = "3" ]; then exit 1; fi
             docker rm -f redroid >/dev/null 2>&1 || true
             sleep 10
@@ -240,9 +246,9 @@ jobs:
           adb -s 127.0.0.1:5555 push /tmp/wrapper-arm64.bin /data/local/tmp/wrapper >/tmp/wrapper-push.log 2>&1 || true
           echo "push exit=$?"
           adb -s 127.0.0.1:5555 shell chmod 755 /data/local/tmp/wrapper >/dev/null 2>&1 || true
-          adb -s 127.0.0.1:5555 root >/tmp/adb-root.log 2>&1 || true
+          timeout 15 adb -s 127.0.0.1:5555 root >/tmp/adb-root.log 2>&1 || true
           sleep 2
-          adb -s 127.0.0.1:5555 wait-for-device >/dev/null 2>&1 || true
+          timeout 20 adb -s 127.0.0.1:5555 wait-for-device >/dev/null 2>&1 || true
           adb -s 127.0.0.1:5555 push /tmp/box64test/lib/arm64-v8a/libunbuf.so /system/lib64/libunbuf.so >/tmp/unbuf-push.log 2>&1 || true
           adb -s 127.0.0.1:5555 shell chmod 755 /system/lib64/libunbuf.so >/dev/null 2>&1 || true
           echo "=== wrapper push log ==="; cat /tmp/wrapper-push.log 2>/dev/null || true
