@@ -275,7 +275,7 @@ public final class GameServerManager {
                 // filter does not allow rseq and kills the process with SIGSYS
                 // (exit 159). Disable rseq registration so glibc never calls it.
                 pb.environment().put("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
-                pb.environment().put("BOX64_DYNAREC", "1");
+                pb.environment().put("BOX64_DYNAREC", "0");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
@@ -296,7 +296,7 @@ public final class GameServerManager {
                 sExitCode = 0;
                 sExitReason = "running";
                 sExitTimeMs = 0;
-                sBox64Mode = (box64 != null) ? "dynarec" : "native";
+                sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
                 // Java opens the file (it has permission to external storage),
