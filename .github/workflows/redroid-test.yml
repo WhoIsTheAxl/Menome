@@ -92,7 +92,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq android-tools-adb
           (sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true)
+          if [ ! -e /dev/binder ]; then
+            echo "binder node missing after modprobe; reloading with devices"
+            cat /sys/module/binder_linux/parameters/devices 2>/dev/null || true
+            sudo rmmod binder_linux 2>/dev/null || true
+            sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true
+            sleep 1
+          fi
+          for n in binder hwbinder vndbinder; do
+            if [ ! -e /dev/$n ]; then
+              m=$(awk -v n=$n '$2==n{print $1}' /proc/misc)
+              if [ -n "$m" ]; then sudo mknod -m 666 /dev/$n c 10 "$m" || true; fi
+            fi
+          done
           ls -l /dev/binder* || true
+          grep -i binder /proc/misc || true
 
       - name: Start Redroid
         run: |
@@ -122,6 +136,10 @@ jobs:
             docker ps -a > gslogs/docker-ps.txt 2>&1 || true
             lsmod > gslogs/lsmod.txt 2>&1 || true
             ls -l /dev/binder* > gslogs/binder-dev.txt 2>&1 || true
+            cat /sys/module/binder_linux/parameters/devices > gslogs/binder-param.txt 2>&1 || true
+            grep -i binder /proc/misc > gslogs/proc-misc.txt 2>&1 || true
+            dmesg | tail -100 > gslogs/dmesg.txt 2>&1 || true
+            docker inspect redroid > gslogs/docker-inspect.json 2>&1 || true
             timeout 10 adb devices > gslogs/adb-devices.txt 2>&1 || true
             if [ "$attempt" = "3" ]; then exit 1; fi
             docker rm -f redroid >/dev/null 2>&1 || true
