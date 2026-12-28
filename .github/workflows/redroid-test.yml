@@ -113,7 +113,9 @@ jobs:
           DEV_ARGS=""
           for n in binder hwbinder vndbinder; do
             if [ -e /dev/binderfs/$n ]; then
-              DEV_ARGS="$DEV_ARGS --device /dev/binderfs/$n:/dev/$n"
+              # Bind-mount the real binderfs inode; --device/mknod recreates the
+              # node by major/minor and binderfs open then fails (ENXIO).
+              DEV_ARGS="$DEV_ARGS --mount type=bind,src=/dev/binderfs/$n,dst=/dev/$n"
             fi
           done
           echo "REDROID_DEV_ARGS=$DEV_ARGS" >> "$GITHUB_ENV"
