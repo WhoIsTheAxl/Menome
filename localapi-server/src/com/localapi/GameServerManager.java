@@ -264,7 +264,9 @@ public final class GameServerManager {
                 // the bundled x86_64 glibc libs to be EMULATED instead.
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
-                pb.environment().put("BOX64_LOG", "2");
+                pb.environment().put("BOX64_LOG", "1");
+                pb.environment().put("BOX64_HOST_SYSCALL_LOG",
+                        (sLogDir == null ? "" : sLogDir.getAbsolutePath()) + "/host-syscall.log");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
