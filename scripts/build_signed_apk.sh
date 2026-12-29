@@ -65,8 +65,6 @@ python3 "$REPO/scripts/patch_tribeguide.py"
 echo "== patch_rsa_key.py (local RSA login keypair — Wave 11) =="
 python3 "$REPO/scripts/patch_rsa_key.py" "$BUILD/apktool_out"
 
-echo "== patch_retry.py (longer client connect retry window) =="
-python3 "$REPO/scripts/patch_retry.py"
 
 # --- embedded server dex ---
 echo "== build_server_dex.sh =="
