@@ -172,7 +172,7 @@ final class MapAssets {
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
             File mapsDir = mapsDir(store);
-            String zipName = "m1008_2.1700000000001.zip";
+            String zipName = "m1008_2.1700000000002.zip";
             File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
             if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
             if (!zipFile.exists() || zipFile.length() == 0) {
@@ -242,7 +242,7 @@ final class MapAssets {
                 zos.putNextEntry(de);
                 zos.closeEntry();
                 zipDirContents(c, name, zos);
-            } else {
+            } else if (!"checksums.md5".equals(c.getName())) {
                 java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);
                 zos.putNextEntry(e);
                 java.io.FileInputStream in = new java.io.FileInputStream(c);
@@ -263,7 +263,7 @@ final class MapAssets {
         if (ch == null) return;
         for (File c : ch) {
             if (c.isDirectory()) collectFiles(root, c, out);
-            else if (c.isFile()) out.add(c);
+            else if (c.isFile() && !"checksums.md5".equals(c.getName())) out.add(c);
         }
     }
 
