@@ -51,7 +51,7 @@ def main() -> int:
         m = re.fullmatch(r"0\.0\.(\d+)", ver)
         if m:
             code = str(4003 + int(m.group(1)))
-            new_text = re.sub(r"(?m)^(\s*versionCode:\s*).*$", r"\g<1>'" + code + "'", new_text, count=1)
+            new_text = re.sub(r"(?m)^(\s*versionCode:\s*).*$", r"\g<1>" + code, new_text, count=1)
         if new_text != text:
             yml.write_text(new_text, encoding="utf-8")
             print("apktool.yml version updated")
