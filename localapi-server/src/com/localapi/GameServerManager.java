@@ -345,6 +345,19 @@ public final class GameServerManager {
                             reason = "exit_" + code;
                         }
                         sExitReason = reason;
+                        // Copy the exit facts next to the other logs the user
+                        // can reach without adb, so a failure on a phone is
+                        // visible from the config folder.
+                        try {
+                            if (sLogDir != null) {
+                                writeText(new File(sLogDir, "gs-exit.log"),
+                                        "code=" + code + " reason=" + reason
+                                        + " runtimeMs=" + runtimeMs
+                                        + " listening=" + sListening
+                                        + " listeningMs=" + sListeningMs
+                                        + " mode=" + sBox64Mode + "\n");
+                            }
+                        } catch (Throwable ignored) {}
                         L.gs("gs: process exited code=" + code
                                 + " reason=" + reason
                                 + " runtimeMs=" + runtimeMs
