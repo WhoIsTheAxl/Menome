@@ -260,7 +260,23 @@ jobs:
           echo "hovercard screenshot: $(wc -c < screenshots/02-hovercard.png 2>/dev/null) bytes"
           # Tap the play button on the hovercard/preview card.
           $ADB shell input tap "$PLAY_BUTTON_X" "$PLAY_BUTTON_Y"
-          sleep 15
+          # Wait for the client to ask for a dispatch (map load) and then log in
+          # to the on-device GameServer (C2SPacketLogin token correct).
+          for i in $(seq 1 24); do
+            if curl -sS --max-time 5 "http://127.0.0.1:18080/localapi/diagnostics/logs?n=4000" 2>/dev/null | grep -q "MAP_DISPATCH"; then
+              echo "dispatch seen after $((i * 5))s"
+              break
+            fi
+            sleep 5
+          done
+          for i in $(seq 1 24); do
+            if $ADB shell 'for f in /storage/emulated/0/SandBoxOL/BlockMan/config/LordLog*.txt; do grep -l "C2SPacketLogin token correct" "$f" 2>/dev/null; done' 2>/dev/null | grep -q .; then
+              echo "game server login seen after $((i * 5))s"
+              break
+            fi
+            sleep 5
+          done
+          sleep 5
           $ADB exec-out screencap -p > screenshots/03-launched.png 2>/dev/null || true
           echo "launched screenshot: $(wc -c < screenshots/03-launched.png 2>/dev/null) bytes"
 
@@ -400,6 +416,9 @@ jobs:
           fi
           if grep -q "Out of memory (12)" gslogs/gs-stdout.log 2>/dev/null; then
             echo "FAIL: huge mmap ENOMEM signature in box64.log (Bind-Now IFUNC bug)"; exit 1
+          fi
+          if ! grep -q "C2SPacketLogin token correct" gslogs/lordlog.txt 2>/dev/null; then
+            echo "FAIL: client did not log in to the GameServer"; exit 1
           fi
           python3 - <<'PY'
           import json, sys, os
