@@ -77,7 +77,7 @@ def main() -> int:
             text = smali.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(n in text for n in needles) or "gameblocky/web" in str(smali):
+        if any(n in text for n in needles) or "gameblocky/web" in str(smali) or "greendao/entity/Dispatch" in str(smali):
             candidates.append((smali, text))
     print("patch_enterminigame: found %d candidate file(s) containing GameDispatch log" % len(candidates))
     hits = 0
@@ -86,7 +86,7 @@ def main() -> int:
         print("  " + str(smali.relative_to(root)))
     for smali, text in candidates:
         # Show a snippet for the first few candidates only.
-        if "gameblocky/web" in str(smali):
+        if "gameblocky/web" in str(smali) or "greendao/entity/Dispatch" in str(smali):
             print("FULL_START " + str(smali.relative_to(root)))
             print(text)
             print("FULL_END")
