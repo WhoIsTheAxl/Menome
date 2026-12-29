@@ -86,18 +86,10 @@ def main() -> int:
         print("  " + str(smali.relative_to(root)))
     for smali, text in candidates:
         # Show a snippet for the first few candidates only.
-        if candidates.index((smali, text)) < 5:
-            idx = -1
-            for n in needles:
-                idx = text.find(n)
-                if idx >= 0:
-                    break
-            if idx >= 0:
-                start = max(0, idx - 300)
-                end = min(len(text), idx + 300)
-                print("SNIPPET_START " + str(smali.relative_to(root)))
-                print(text[start:end])
-                print("SNIPPET_END")
+        if ("gameblocky/web" in str(smali)) or (candidates.index((smali, text)) < 3):
+            print("FULL_START " + str(smali.relative_to(root)))
+            print(text)
+            print("FULL_END")
         n = patch_obfuscated(smali, text)
         hits += n
         print("patch_enterminigame: %s -> removed %d override(s)" % (smali.relative_to(root), n))
