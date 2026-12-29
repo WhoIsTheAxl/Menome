@@ -459,6 +459,10 @@ public final class GameServerManager {
             java.net.DatagramSocket ds = null;
             try {
                 ds = new java.net.DatagramSocket(null);
+                // DatagramSocket defaults to SO_REUSEADDR=true on Android, so a
+                // busy UDP port held by an orphaned GameServer still binds and
+                // looks free. Disable it so we only pick a truly free port.
+                ds.setReuseAddress(false);
                 ds.bind(new java.net.InetSocketAddress(
                         java.net.InetAddress.getByName("127.0.0.1"), p));
                 return p;
@@ -511,6 +515,7 @@ public final class GameServerManager {
         java.net.DatagramSocket ds = null;
         try {
             ds = new java.net.DatagramSocket(null);
+            ds.setReuseAddress(false);
             ds.bind(new java.net.InetSocketAddress(
                     java.net.InetAddress.getByName("127.0.0.1"), activePort()));
             return false;
