@@ -172,15 +172,34 @@ final class MapAssets {
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
             File mapsDir = mapsDir(store);
-            String zipName = "m1008_2.1700000000000.zip";
+            String zipName = "m1008_2.1700000000001.zip";
             File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
             if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
             if (!zipFile.exists() || zipFile.length() == 0) {
-                // zip the contents of mapDir (flat, no top-level dir)
+                // zip the contents of mapDir (flat, no top-level dir),
+                // plus a checksums.md5 at the root so the engine can verify
+                // the extracted map (official maps carry this file).
                 try {
+                    // Collect every file (relative path) and its md5 first.
+                    java.util.List<File> allFiles = new java.util.ArrayList<File>();
+                    collectFiles(mapDir, mapDir, allFiles);
+                    java.util.Collections.sort(allFiles, new java.util.Comparator<File>() {
+                        public int compare(File a, File b) {
+                            return relPath(mapDir, a).compareTo(relPath(mapDir, b));
+                        }
+                    });
+                    StringBuilder cs = new StringBuilder();
+                    for (File f : allFiles) {
+                        cs.append(md5File(f)).append(" *").append(relPath(mapDir, f)).append("\r\n");
+                    }
+                    byte[] csBytes = cs.toString().getBytes("UTF-8");
                     java.util.zip.ZipOutputStream zos =
                             new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zipFile));
                     try {
+                        java.util.zip.ZipEntry ce = new java.util.zip.ZipEntry("checksums.md5");
+                        zos.putNextEntry(ce);
+                        zos.write(csBytes);
+                        zos.closeEntry();
                         zipDirContents(mapDir, "", zos);
                     } finally {
                         try { zos.close(); } catch (Throwable ignored) {}
@@ -237,6 +256,38 @@ final class MapAssets {
                 zos.closeEntry();
             }
         }
+    }
+
+    private static void collectFiles(File root, File dir, java.util.List<File> out) {
+        File[] ch = dir.listFiles();
+        if (ch == null) return;
+        for (File c : ch) {
+            if (c.isDirectory()) collectFiles(root, c, out);
+            else if (c.isFile()) out.add(c);
+        }
+    }
+
+    private static String relPath(File root, File f) {
+        String r = root.toURI().relativize(f.toURI()).getPath();
+        if (r.startsWith("/")) r = r.substring(1);
+        return r;
+    }
+
+    private static String md5File(File f) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        try {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        } finally {
+            in.close();
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) {
+            sb.append(String.format("%02x", b & 0xff));
+        }
+        return sb.toString();
     }
 
     /** scriptType -> map bundle entry, or null (also accepts "1008" form). */
