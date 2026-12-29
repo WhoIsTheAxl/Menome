@@ -57,7 +57,7 @@ public final class MonitorServer {
     public static boolean probe() {
         try (java.net.Socket s = new java.net.Socket()) {
             s.connect(new java.net.InetSocketAddress(
-                    java.net.InetAddress.getLoopbackAddress(), PORT), 250);
+                    java.net.InetAddress.getByName("127.0.0.1"), PORT), 250);
             return true;
         } catch (Throwable t) {
             return false;
@@ -74,8 +74,10 @@ public final class MonitorServer {
             }
             try {
                 sListener = new ServerSocket();
+                // Bind IPv4 explicitly: GameServer connects to 127.0.0.1:18081
+                // (InetAddress.getLoopbackAddress() can return IPv6 ::1).
                 sListener.bind(new InetSocketAddress(
-                        InetAddress.getLoopbackAddress(), PORT), 2);
+                        InetAddress.getByName("127.0.0.1"), PORT), 2);
                 L.i("monitor: listening on 127.0.0.1:" + PORT);
             } catch (Throwable t) {
                 L.e("monitor bind failed: " + t);
