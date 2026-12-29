@@ -69,8 +69,8 @@ def main() -> int:
     # The retail APK is obfuscated, so the class is not named EnterMiniGameTask.
     # Locate it by its distinctive log tag instead.
     # Try several anchors; retail APK is obfuscated and may have dropped logs.
-    needles = ("Web:Enter.GameDispatch", "Enter.GameDispatch", "GameDispatch",
-               "miniGameDispatcher", "/v1/dispatch", "onEnterMiniGame")
+    needles = ("newMiniGameDispatcher", "MiniGameDispatch", "GameDispatch",
+               "onEnterMiniGame")
     candidates = []
     for smali in root.rglob("*.smali"):
         try:
@@ -86,7 +86,7 @@ def main() -> int:
         print("  " + str(smali.relative_to(root)))
     for smali, text in candidates:
         # Show a snippet for the first few candidates only.
-        if ("gameblocky/web" in str(smali)) or (candidates.index((smali, text)) < 3):
+        if True:
             print("FULL_START " + str(smali.relative_to(root)))
             print(text)
             print("FULL_END")
