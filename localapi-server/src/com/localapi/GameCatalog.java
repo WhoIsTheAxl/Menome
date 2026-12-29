@@ -21,9 +21,12 @@ import org.json.JSONObject;
  */
 final class GameCatalog {
 
-    /** 4 = real ScriptSetting catalog + hall traits (isLobby/realPlayGameList).
-     *  engine-1 (isNewEngine=0) everywhere. */
-    private static final int CATALOG_VERSION = 4;
+    /** 5 = English descriptions + default game icon cover pics. */
+    private static final int CATALOG_VERSION = 5;
+
+    /** Default cover/logo served by the local API for every catalog game. */
+    private static final String DEFAULT_COVER_URL =
+            "http://127.0.0.1:18080/localapi/game_icon.jpg";
 
     /**
      * Hall games (lobbies) of the 1.24.4 era: entering a hall game drops the
@@ -131,8 +134,10 @@ final class GameCatalog {
         g.put("gameId", "5043");
         g.put("gameTitle", "Mystic Vault");
         g.put("gameName", "Mystic Vault");
-        g.put("gameCoverPic", "");
-        g.put("bannerPic", new JSONArray());
+        g.put("gameCoverPic", DEFAULT_COVER_URL);
+        JSONArray banner = new JSONArray();
+        banner.put(DEFAULT_COVER_URL);
+        g.put("bannerPic", banner);
         g.put("gameBannerVideoInfos", new JSONArray());
         g.put("gameDetail", "A premium locally hosted experience. "
                 + "Unlock it once with diamonds — everything runs on your own server.");
@@ -332,10 +337,13 @@ final class GameCatalog {
             g.put("remark", remark);            // the original display name
             g.put("scriptType", scriptType);    // engine ScriptSetting key
             g.put("mapName", mapName);          // real default map
-            g.put("gameCoverPic", "");
-            g.put("bannerPic", new JSONArray());
+            g.put("gameCoverPic", DEFAULT_COVER_URL);
+            JSONArray banner = new JSONArray();
+            banner.put(DEFAULT_COVER_URL);
+            g.put("bannerPic", banner);
             g.put("gameBannerVideoInfos", new JSONArray());
-            g.put("gameDetail", remark + " — running locally on your own server.");
+            g.put("gameDetail", title + " — " + englishDetail(name)
+                    + " Play it on your own local server.");
             long typeId = categoryIdFor(name, categories);
             JSONArray types = new JSONArray();
             types.put(categoryNameFor(categories, typeId));
@@ -383,6 +391,56 @@ final class GameCatalog {
     }
 
     /**
+     * Short English description for a ScriptSetting script class. The seed
+     * carries only a Chinese remark; the homepage must show readable text.
+     * Unknown scripts get a plain generic sentence.
+     */
+    private static String englishDetail(String scriptName) {
+        String n = scriptName == null ? "" : scriptName.toLowerCase(Locale.US);
+        if (n.contains("bedwar")) return "Team up, protect your bed, and break the other teams.";
+        if (n.contains("skyblock")) return "Build and grow your island in the sky.";
+        if (n.contains("eggwar")) return "Protect your egg and destroy the enemy eggs.";
+        if (n.contains("skywar")) return "Battle on islands in the sky.";
+        if (n.contains("hungry")) return "Last player standing wins the survival game.";
+        if (n.contains("bowsp")) return "Shoot the ground from under your rivals.";
+        if (n.contains("murder")) return "Find the killer before the timer runs out.";
+        if (n.contains("tntrun")) return "Run fast, the floor drops behind you.";
+        if (n.contains("snowball")) return "Throw snowballs and knock out your rivals.";
+        if (n.contains("snow")) return "Snow battle for many players.";
+        if (n.contains("zombie")) return "Survive the zombie infection.";
+        if (n.contains("jail")) return "Cops and robbers in a blocky world.";
+        if (n.contains("sand")) return "Dig for treasure and dodge traps.";
+        if (n.contains("chicken")) return "Fast arena battle.";
+        if (n.contains("hide") || n.contains("has")) return "Hide or seek in a blocky arena.";
+        if (n.contains("creepy") || n.contains("alien")) return "Defend the world from aliens.";
+        if (n.contains("tiny") || n.contains("town")) return "Build a tiny town with friends.";
+        if (n.contains("parkour")) return "Jump across a rainbow parkour course.";
+        if (n.contains("flag")) return "Capture the enemy flag.";
+        if (n.contains("build")) return "Build the best creation in time.";
+        if (n.contains("jewel")) return "Fight as a gem knight.";
+        if (n.contains("tycoon")) return "Grow your own tycoon empire.";
+        if (n.contains("pot")) return "Throw pots at your rivals.";
+        if (n.contains("royale")) return "Battle royale in the sky.";
+        if (n.contains("budokai")) return "Martial arts tournament.";
+        if (n.contains("wall")) return "Mega walls team battle.";
+        if (n.contains("snowman")) return "Defend against snowmen.";
+        if (n.contains("ranch")) return "Run your own farm.";
+        if (n.contains("gun") || n.contains("strike")) return "Shooter battle in a blocky arena.";
+        if (n.contains("watchcar") || n.contains("car")) return "Push the cart to win.";
+        if (n.contains("bird")) return "Fly and explore as a bird.";
+        if (n.contains("pixel")) return "Pixel gun battle in several modes.";
+        if (n.contains("blockcity")) return "Build your own block city.";
+        if (n.contains("dead")) return "Survive the walking dead.";
+        if (n.contains("fort")) return "Defend your block fort.";
+        if (n.contains("lucky")) return "Sky wars with lucky blocks.";
+        if (n.contains("lifting")) return "Lift and grow stronger.";
+        if (n.contains("tower")) return "Defend your tower from waves.";
+        if (n.contains("champion")) return "Compete for the championship.";
+        if (n.contains("explore")) return "Explore the map and find secrets.";
+        return "A real game mode on your local server.";
+    }
+
+    /**
      * Hall category for a real game, from its script name. Keeps the six
      * persisted category tabs; assignment is heuristic (the seed carries no
      * category column) and stays editable state after seeding.
@@ -393,15 +451,19 @@ final class GameCatalog {
         boolean sandbox = n.contains("skyblock") || n.contains("blockcity")
                 || n.contains("tycoon") || n.contains("ranchers")
                 || n.contains("lifting") || n.contains("bird")
-                || n.contains("tinytown") || n.contains("lschampion");
+                || n.contains("tinytown") || n.contains("lschampion")
+                || n.contains("fort");
         boolean shooter = n.contains("pixelgun") || n.contains("gunbattle")
                 || n.contains("gbstrike") || n.equals("chicken")
-                || n.contains("watchcar");
+                || n.contains("watchcar") || n.contains("walkingdead");
         boolean role = n.contains("murder") || n.contains("hideandseek")
                 || n.contains("hashidden") || n.contains("haschase")
-                || n.contains("hashall") || n.contains("jailbreak");
+                || n.contains("hashall") || n.contains("jailbreak")
+                || n.contains("dead");
+        boolean mini = n.contains("tower") || n.contains("lucky")
+                || n.contains("throw") || n.contains("budokai");
         long want = parkour ? 101L : sandbox ? 102L : role ? 104L
-                : shooter ? 105L : 103L;
+                : shooter ? 105L : mini ? 106L : 103L;
         for (int i = 0; categories != null && i < categories.length(); i++) {
             JSONObject c = categories.optJSONObject(i);
             if (c != null && c.optLong("typeId") == want) return want;
@@ -474,10 +536,12 @@ final class GameCatalog {
             g.put("gameId", String.valueOf(id));
             g.put("gameTitle", name);
             g.put("gameName", name);
-            g.put("gameCoverPic", "");
-            g.put("bannerPic", new JSONArray());
+            g.put("gameCoverPic", DEFAULT_COVER_URL);
+            JSONArray banner = new JSONArray();
+            banner.put(DEFAULT_COVER_URL);
+            g.put("bannerPic", banner);
             g.put("gameBannerVideoInfos", new JSONArray());
-            g.put("gameDetail", "A locally hosted " + cat.optString("typeName")
+            g.put("gameDetail", name + " — a locally hosted " + cat.optString("typeName")
                     + " experience. Everything runs on your own server.");
             JSONArray types = new JSONArray();
             types.put(cat.optString("typeName"));

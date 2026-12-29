@@ -183,6 +183,11 @@ public class LocalHttpd extends NanoHTTPD {
                 && uri.startsWith("/localapi/skins/icons/")) {
             return serveSkinIcon(uri.substring("/localapi/skins/icons/".length()));
         }
+        // Default game cover icon shipped as a seed asset.
+        if ("GET".equals(verb) && uri != null
+                && uri.equals("/localapi/game_icon.jpg")) {
+            return serveGameIcon();
+        }
 
         // Official map/skin-resource assets (MapAssets/DressRes): the engine
         // and the dress updater download zips/csv/yml from the original CDN
@@ -352,6 +357,37 @@ public class LocalHttpd extends NanoHTTPD {
                 + (partial ? " range=" + start + "-" + end + "/" + data.length : "")
                 + " mime=" + mime);
         return r;
+    }
+
+    /** GET /localapi/game_icon.png — the default game cover icon (seed asset). */
+    private Response serveGameIcon() {
+        try {
+            java.io.File f = new java.io.File(new java.io.File(store.baseDir(), "localapi"), "game_icon.jpg");
+            if (!f.exists() || f.length() == 0) {
+                // fallback: base dir directly
+                f = new java.io.File(store.baseDir(), "game_icon.jpg");
+            }
+            if (!f.exists() || f.length() == 0) {
+                return respond("{\"code\":0,\"message\":\"icon not available\"}");
+            }
+            byte[] data = new byte[(int) f.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n < 0) break;
+                off += n;
+            }
+            in.close();
+            String mime = "image/jpeg";
+            java.io.ByteArrayInputStream bais = new java.io.ByteArrayInputStream(data);
+            Response r = newFixedLengthResponse(Response.Status.OK, mime, bais, data.length);
+            r.addHeader("Access-Control-Allow-Origin", "*");
+            r.addHeader("Cache-Control", "max-age=86400");
+            return r;
+        } catch (Throwable t) {
+            return respond("{\"code\":0,\"message\":\"icon not available\"}");
+        }
     }
 
     /** GET /localapi/skins/icons/<id>.png — one skin icon's bytes. */

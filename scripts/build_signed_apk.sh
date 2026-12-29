@@ -79,7 +79,7 @@ SERVER_DEX="$REPO/localapi-server/build/classes6.dex"
 echo "== seed assets =="
 SEEDS="$BUILD/apktool_out/assets/localapi"
 mkdir -p "$SEEDS"
-for pair in "skin.json:skins.json" "ScriptSetting.csv:ScriptSetting.csv"; do
+for pair in "skin.json:skins.json" "ScriptSetting.csv:ScriptSetting.csv" "game_icon.jpg:game_icon.jpg"; do
   src="${pair%%:*}"; dst="${pair##*:}"
   if [ -f "$REPO/$src" ]; then
     cp -f "$REPO/$src" "$SEEDS/$dst"

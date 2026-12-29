@@ -344,6 +344,13 @@ final class MapAssets {
         if ("g1058".equals(key) || "1058".equals(key)) {
             return "g1054";
         }
+        // SkyBlock main island (g1048) has no map-index row in the official
+        // pack; fall back to its mining area (g1049) so the client downloads
+        // a real map instead of reusing a stale cached one ("loads another
+        // game").
+        if ("g1048".equals(key) || "1048".equals(key)) {
+            return "g1049";
+        }
         return null;
     }
 
@@ -695,6 +702,20 @@ final class MapAssets {
             String scriptType = e.getKey();
             String mapId = e.getValue();
             String zipName = newestZip.get(mapId);
+            // Fuzzy fallback: some games.csv map ids do not exactly match a
+            // manifest map id (suffix/version drift). Try a prefix match so
+            // the game still gets a real bundle instead of an empty downurl.
+            if (zipName == null) {
+                for (Map.Entry<String, String> nz : newestZip.entrySet()) {
+                    String cand = nz.getKey();
+                    if (cand.equals(mapId) || cand.startsWith(mapId)
+                            || mapId.startsWith(cand)) {
+                        zipName = nz.getValue();
+                        mapId = cand;
+                        break;
+                    }
+                }
+            }
             if (zipName == null) continue;
             File zipFile = new File(mapsDir, "sandbox/games/maps/" + zipName);
             if (!zipFile.exists()) continue;

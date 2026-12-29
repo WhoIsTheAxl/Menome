@@ -55,6 +55,8 @@ public final class LocalServer {
                 new File(new File(filesDir, "localapi"), "skins_seed.json"));
         copySeedAsset(app, "localapi/ScriptSetting.csv",
                 new File(new File(filesDir, "localapi"), "games_seed.csv"));
+        copySeedAsset(app, "localapi/game_icon.jpg",
+                new File(new File(filesDir, "localapi"), "game_icon.jpg"));
         MapAssets.setContext(app);
         start(filesDir, PORT);
         // Gameplay server (engine 10068) — stage the runtime bundle, bring up
