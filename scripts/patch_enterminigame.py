@@ -1,44 +1,38 @@
 #!/usr/bin/env python3
 """patch_enterminigame.py — drop the stale gameType override in EnterMiniGameTask.
 
-EnterMiniGameTask (com.sandboxol.web) overwrites the server-provided
-Dispatch.gameType with the client's stale UserInfo.gameType after the
-mini-game dispatch returns. On the local world the server's type is the
-g-prefixed engine id (g1048 etc.); the stale client value is a numeric/old
-id, so the engine loads the wrong game (e.g. Skyblock Mining runs another
-game). Removing the override keeps the server's type.
-
-Idempotent: runs again as a no-op when the override is already gone.
-Non-fatal when the class is absent.
+The retail client is obfuscated, so the original EnterMiniGameTask class is
+located by its surrounding package (com/sandboxol/gameblocky/web) and by the
+mini-game dispatch call site. Wherever a method in that package assigns a
+Dispatch.gameType field from a value that was loaded from the task's own
+gameType field (p0), that assignment is removed so the server-provided type
+survives. Idempotent and non-fatal when nothing matches.
 """
 import os
+import re
 import sys
 from pathlib import Path
 
-TARGET_CLASS = "EnterMiniGameTask.smali"
-OVERRIDE_FIELD = "Lcom/sandboxol/web/Dispatch;->gameType:Ljava/lang/String;"
-
-
-import re
+NEEDLES = ("newMiniGameDispatcher", "MiniGameDispatch", "GameDispatch",
+           "onEnterMiniGame")
 
 
 def value_regs_from_p0(method_text: str) -> set:
-    """Registers loaded via `iget-object vX, p0, ...:Ljava/lang/String;`."""
     regs = set()
-    for m in re.finditer(r"iget-object\s+(v\d+),\s*p0,\s*\S+->\S+:Ljava/lang/String;", method_text):
+    for m in re.finditer(r"iget-object\s+(v\d+),\s*p0,\s*\S+->\S+:Ljava/lang/String;",
+                         method_text):
         regs.add(m.group(1))
     return regs
 
 
-def patch_obfuscated(path: Path, text: str) -> int:
-    """Remove iput-object lines whose value came from p0's gameType field."""
-    # Process method by method so register sets stay local.
+def patch_file(path: Path, text: str) -> int:
     method_re = re.compile(r"(\.method.*?\.end method)", re.S)
-    removed_total = 0
     new_text = text
+    removed_total = 0
     for mm in method_re.finditer(text):
         method = mm.group(1)
-        if "GameDispatch" not in method:
+        # Only touch methods that participate in the mini-game dispatch flow.
+        if not any(n in method for n in NEEDLES) and "Dispatch" not in method:
             continue
         regs = value_regs_from_p0(method)
         if not regs:
@@ -47,8 +41,13 @@ def patch_obfuscated(path: Path, text: str) -> int:
         out_lines = []
         removed = 0
         for line in lines:
-            m = re.search(r"iput-object\s+(v\d+),\s*(v\d+),\s*\S+->\S+:Ljava/lang/String;", line)
+            m = re.search(r"iput-object\s+(v\d+),\s*(v\d+),\s*\S+->\S+:Ljava/lang/String;",
+                          line)
             if m and m.group(1) in regs:
+                # Only remove assignments into a Dispatch.gameType field.
+                if "Dispatch;->gameType" not in line and "Dispatch;->type" not in line:
+                    out_lines.append(line)
+                    continue
                 removed += 1
                 continue
             out_lines.append(line)
@@ -66,35 +65,24 @@ def main() -> int:
     if not root.is_dir():
         print("patch_enterminigame: smali root %s not found - skip" % root)
         return 0
-    # The retail APK is obfuscated, so the class is not named EnterMiniGameTask.
-    # Locate it by its distinctive log tag instead.
-    # Try several anchors; retail APK is obfuscated and may have dropped logs.
-    needles = ("newMiniGameDispatcher", "MiniGameDispatch", "GameDispatch",
-               "onEnterMiniGame")
     candidates = []
     for smali in root.rglob("*.smali"):
         try:
             text = smali.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(n in text for n in needles) or "gameblocky/web" in str(smali) or "greendao/entity/Dispatch" in str(smali):
+        if ("gameblocky/web" in str(smali)
+                or "greendao/entity/Dispatch" in str(smali)
+                or any(n in text for n in NEEDLES)):
             candidates.append((smali, text))
-    print("patch_enterminigame: found %d candidate file(s) containing GameDispatch log" % len(candidates))
+    print("patch_enterminigame: scanning %d candidate file(s)" % len(candidates))
     hits = 0
-    print("patch_enterminigame: candidate paths:")
     for smali, text in candidates:
-        print("  " + str(smali.relative_to(root)))
-    for smali, text in candidates:
-        # Show a snippet for the first few candidates only.
-        if "gameblocky/web" in str(smali) or "greendao/entity/Dispatch" in str(smali):
-            print("FULL_START " + str(smali.relative_to(root)))
-            print(text)
-            print("FULL_END")
-        n = patch_obfuscated(smali, text)
+        n = patch_file(smali, text)
         hits += n
-        print("patch_enterminigame: %s -> removed %d override(s)" % (smali.relative_to(root), n))
-    if not candidates:
-        print("patch_enterminigame: no candidate found (nothing to do)")
+        if n:
+            print("patch_enterminigame: %s -> removed %d override(s)"
+                  % (smali.relative_to(root), n))
     print("patch_enterminigame: total %d override(s) removed" % hits)
     return 0
 
