@@ -182,7 +182,14 @@ public final class GameServerManager {
                     L.i("gs: GameServer already alive — standing by");
                     return;
                 }
-                MonitorServer.start();
+                // Both processes can pass the probe above before either binds
+                // the monitor. Only the process that actually owns the monitor
+                // may launch a GameServer; otherwise two GameServers race for
+                // the same UDP port and one fails bind with EADDRINUSE.
+                if (!MonitorServer.start()) {
+                    L.i("gs: monitor owned by sibling process — standing by");
+                    return;
+                }
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
                 sGamePort = chooseGamePort();

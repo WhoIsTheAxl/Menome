@@ -64,13 +64,14 @@ public final class MonitorServer {
         }
     }
 
-    /** Bind + accept loop. Idempotent; failures are logged, never fatal. */
-    public static void start() {
+    /** Bind + accept loop. Idempotent; failures are logged, never fatal.
+     *  Returns true only if this process owns the monitor listener. */
+    public static boolean start() {
         synchronized (LOCK) {
-            if (sListener != null && !sListener.isClosed()) return;
+            if (sListener != null && !sListener.isClosed()) return true;
             if (probe()) {
                 L.i("monitor: already serving on 127.0.0.1:" + PORT + " (sibling) — standing by");
-                return;
+                return false;
             }
             try {
                 sListener = new ServerSocket();
@@ -82,12 +83,13 @@ public final class MonitorServer {
             } catch (Throwable t) {
                 L.e("monitor bind failed: " + t);
                 sListener = null;
-                return;
+                return false;
             }
             Thread t = new Thread(() -> acceptLoop(), "LocalApiMonitor");
             t.setDaemon(true);
             t.start();
             sAcceptThread = t;
+            return true;
         }
     }
 
