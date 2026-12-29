@@ -83,6 +83,11 @@ public final class GameServerManager {
     private static volatile boolean sDyingWithSignal = false;
     private static volatile String sExitReason = "not_started";
     private static volatile String sBox64Mode = "unknown"; // interpreter | dynarec | native
+    // True once the GameServer's RakNet UDP socket is bound on 127.0.0.1:31108.
+    // Under the Box64 interpreter this can take 25 s or more (longer on slow
+    // phones), while the client only retries a game connection for ~20 s.
+    private static volatile boolean sListening = false;
+    private static volatile long sListeningMs = 0;
 
     private GameServerManager() {}
 
@@ -296,6 +301,8 @@ public final class GameServerManager {
                 sExitCode = 0;
                 sExitReason = "running";
                 sExitTimeMs = 0;
+                sListening = false;
+                sListeningMs = 0;
                 sBox64Mode = (box64 != null) ? "interpreter" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
@@ -356,6 +363,7 @@ public final class GameServerManager {
                 }, "LocalApiGsMonitor");
                 mon.setDaemon(true);
                 mon.start();
+                startReadinessWatcher(sLaunchTimeMs);
                 L.i("gs: launched pid=" + pid() + " logdir=" + sLogDir
                         + " port=" + GAME_PORT + " cmd=" + safeCmd(cmd)
                         + " cwd=" + (sBundleDir == null ? "?" : sBundleDir.getAbsolutePath()));
@@ -409,6 +417,8 @@ public final class GameServerManager {
     /** Dispatch.gaddr target while the gameplay server runs. */
     public static String gameAddr() {
         if (isAlive()) return "127.0.0.1:" + GAME_PORT;
+        // (isListening() alone does not prove our app owns the socket if the
+        // process exited, so the alive/probe checks stay authoritative.)
         // Another app process may own the monitor and GameServer (this one
         // stood by in startIfPossible). The game port is the same loopback
         // address, so dispatch must not fall back to the HTTP API port.
@@ -416,17 +426,104 @@ public final class GameServerManager {
         return null;
     }
 
+    /**
+     * True once the GameServer owns its loopback UDP port (the RakNet
+     * listener on 127.0.0.1:31108). A live process is not enough: during the
+     * slow Box64 interpreter start the client would only fail its ~20 s
+     * connection retry window.
+     */
+    public static boolean isListening() {
+        if (sListening) return true;
+        // 1) /proc/net/udp: look for local port 7984 (0x7984 = 31108).
+        try {
+            java.io.File f = new java.io.File("/proc/net/udp");
+            if (f.canRead()) {
+                java.io.BufferedReader br = new java.io.BufferedReader(
+                        new java.io.FileReader(f));
+                String line;
+                boolean found = false;
+                while ((line = br.readLine()) != null) {
+                    if (line.contains(":7984 ")) { found = true; break; }
+                }
+                br.close();
+                if (found) return true;
+            }
+        } catch (Throwable ignored) {}
+        // 2) Bind probe: if the GameServer owns 127.0.0.1:31108, our bind
+        // fails with EADDRINUSE (BindException). The probe socket is closed
+        // at once, so it cannot hold the port.
+        java.net.DatagramSocket ds = null;
+        try {
+            ds = new java.net.DatagramSocket(null);
+            ds.bind(new java.net.InetSocketAddress(
+                    java.net.InetAddress.getByName("127.0.0.1"), GAME_PORT));
+            return false;
+        } catch (java.net.BindException be) {
+            return true;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void startReadinessWatcher(final long launchMs) {
+        Thread t = new Thread(() -> {
+            while (!sExited && isAlive()) {
+                if (isListening()) {
+                    long dt = System.currentTimeMillis() - launchMs;
+                    if (!sListening) {
+                        sListening = true;
+                        sListeningMs = dt;
+                        L.gs("gs: listening on 127.0.0.1:" + GAME_PORT
+                                + " after " + dt + " ms");
+                        L.counterInc("gs.listening");
+                        showReadyToast();
+                    }
+                    return;
+                }
+                try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+            }
+        }, "LocalApiGsReady");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void showReadyToast() {
+        final Context ctx = sContext;
+        if (ctx == null) return;
+        try {
+            android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            h.post(() -> {
+                try {
+                    android.widget.Toast.makeText(ctx.getApplicationContext(),
+                            "Game server ready. Tap the game to play.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                } catch (Throwable ignored) {}
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    /** Time from launch to port listening (0 until the port is bound). */
+    public static long listeningMs() { return sListeningMs; }
+
     /** Wait up to timeoutMs for the gameplay server to exist, then return
      *  its address (or null if it still is not started). The game client
      *  only retries a short time, so a dispatch that arrives during the
-     *  bundle staging or Box64 startup must not get the HTTP port. */
+     *  bundle staging or Box64 startup must not get the HTTP port. When the
+     *  process is alive, prefer the address only once the RakNet port is
+     *  actually bound; if the wait ends first, fall back to the process
+     *  address as before. */
     public static String awaitGameAddr(long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (true) {
-            String a = gameAddr();
-            if (a != null) return a;
-            if (System.currentTimeMillis() >= deadline) return null;
-            try { Thread.sleep(500); } catch (InterruptedException e) {
+            if (isListening()) {
+                sListening = true;
+                return "127.0.0.1:" + GAME_PORT;
+            }
+            if (!isAlive() && !MonitorServer.probe()) return null;
+            if (System.currentTimeMillis() >= deadline) return gameAddr();
+            try { Thread.sleep(250); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return gameAddr();
             }
