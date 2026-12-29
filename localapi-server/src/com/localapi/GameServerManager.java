@@ -88,6 +88,11 @@ public final class GameServerManager {
     // phones), while the client only retries a game connection for ~20 s.
     private static volatile boolean sListening = false;
     private static volatile long sListeningMs = 0;
+    // Port the GameServer was launched on. 31108 is the default, but if it
+    // is already in use by another process on the phone, the next free UDP
+    // port is used instead; dispatch and the readiness checks follow it.
+    private static volatile int sGamePort = GAME_PORT;
+    private static volatile boolean sPortChosen = false;
 
     private GameServerManager() {}
 
@@ -180,6 +185,10 @@ public final class GameServerManager {
                 MonitorServer.start();
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
+                sGamePort = chooseGamePort();
+                sPortChosen = true;
+                writeText(new File(sBundleDir, "game-port"), String.valueOf(sGamePort));
+                L.i("gs: selected UDP port " + sGamePort);
                 writeServerConfig(cfg);
                 // The runtime bundle has no engineVersion.json, so the server
                 // uses its 10000 default and the client (engine 10068) rejects
@@ -333,6 +342,8 @@ public final class GameServerManager {
                         String reason;
                         if (code == 0) {
                             reason = "normal";
+                        } else if (code == 159) {
+                            reason = "sigsys";
                         } else if (code == 139) {
                             reason = "sigsegv";
                         } else if (code == 134) {
@@ -378,7 +389,7 @@ public final class GameServerManager {
                 mon.start();
                 startReadinessWatcher(sLaunchTimeMs);
                 L.i("gs: launched pid=" + pid() + " logdir=" + sLogDir
-                        + " port=" + GAME_PORT + " cmd=" + safeCmd(cmd)
+                        + " port=" + sGamePort + " cmd=" + safeCmd(cmd)
                         + " cwd=" + (sBundleDir == null ? "?" : sBundleDir.getAbsolutePath()));
                 L.counterInc("gs.launches");
             } catch (Throwable t) {
@@ -429,14 +440,56 @@ public final class GameServerManager {
 
     /** Dispatch.gaddr target while the gameplay server runs. */
     public static String gameAddr() {
-        if (isAlive()) return "127.0.0.1:" + GAME_PORT;
+        if (isAlive()) return "127.0.0.1:" + activePort();
         // (isListening() alone does not prove our app owns the socket if the
         // process exited, so the alive/probe checks stay authoritative.)
         // Another app process may own the monitor and GameServer (this one
         // stood by in startIfPossible). The game port is the same loopback
         // address, so dispatch must not fall back to the HTTP API port.
-        if (MonitorServer.probe()) return "127.0.0.1:" + GAME_PORT;
+        if (MonitorServer.probe()) return "127.0.0.1:" + activePort();
         return null;
+    }
+
+    /** Pick the first free loopback UDP port at or above GAME_PORT. */
+    private static int chooseGamePort() {
+        for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
+            java.net.DatagramSocket ds = null;
+            try {
+                ds = new java.net.DatagramSocket(null);
+                ds.bind(new java.net.InetSocketAddress(
+                        java.net.InetAddress.getByName("127.0.0.1"), p));
+                return p;
+            } catch (Throwable ignored) {
+                // port in use: try the next one
+            } finally {
+                if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
+            }
+        }
+        return GAME_PORT;
+    }
+
+    /** The port the GameServer listens on (shared across app processes via
+     *  the game-port file in the bundle dir). */
+    private static int activePort() {
+        if (sPortChosen) return sGamePort;
+        try {
+            File bd = sBundleDir;
+            if (bd == null && sContext != null) {
+                bd = new File(sContext.getFilesDir(), BUNDLE_DIR);
+            }
+            if (bd != null) {
+                File f = new File(bd, "game-port");
+                if (f.exists()) {
+                    int p = Integer.parseInt(readText(f).trim());
+                    if (p > 1024 && p < 65536) {
+                        sGamePort = p;
+                        sPortChosen = true;
+                        return p;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return GAME_PORT;
     }
 
     /**
@@ -447,29 +500,16 @@ public final class GameServerManager {
      */
     public static boolean isListening() {
         if (sListening) return true;
-        // 1) /proc/net/udp: look for local port 7984 (0x7984 = 31108).
-        try {
-            java.io.File f = new java.io.File("/proc/net/udp");
-            if (f.canRead()) {
-                java.io.BufferedReader br = new java.io.BufferedReader(
-                        new java.io.FileReader(f));
-                String line;
-                boolean found = false;
-                while ((line = br.readLine()) != null) {
-                    if (line.contains(":7984 ")) { found = true; break; }
-                }
-                br.close();
-                if (found) return true;
-            }
-        } catch (Throwable ignored) {}
-        // 2) Bind probe: if the GameServer owns 127.0.0.1:31108, our bind
-        // fails with EADDRINUSE (BindException). The probe socket is closed
-        // at once, so it cannot hold the port.
+        // Bind probe: if the GameServer owns the chosen loopback UDP port,
+        // our bind fails with EADDRINUSE (BindException). The probe socket is
+        // closed at once, so it cannot hold the port. (A /proc/net/udp port
+        // scan gave false positives from other sockets, so the bind probe is
+        // authoritative.)
         java.net.DatagramSocket ds = null;
         try {
             ds = new java.net.DatagramSocket(null);
             ds.bind(new java.net.InetSocketAddress(
-                    java.net.InetAddress.getByName("127.0.0.1"), GAME_PORT));
+                    java.net.InetAddress.getByName("127.0.0.1"), activePort()));
             return false;
         } catch (java.net.BindException be) {
             return true;
@@ -483,12 +523,12 @@ public final class GameServerManager {
     private static void startReadinessWatcher(final long launchMs) {
         Thread t = new Thread(() -> {
             while (!sExited && isAlive()) {
-                if (isListening()) {
+                if (isListening() && isAlive()) {
                     long dt = System.currentTimeMillis() - launchMs;
                     if (!sListening) {
                         sListening = true;
                         sListeningMs = dt;
-                        L.gs("gs: listening on 127.0.0.1:" + GAME_PORT
+                        L.gs("gs: listening on 127.0.0.1:" + activePort()
                                 + " after " + dt + " ms");
                         L.counterInc("gs.listening");
                         showReadyToast();
@@ -530,9 +570,9 @@ public final class GameServerManager {
     public static String awaitGameAddr(long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (true) {
-            if (isListening()) {
+            if (isListening() && isAlive()) {
                 sListening = true;
-                return "127.0.0.1:" + GAME_PORT;
+                return "127.0.0.1:" + activePort();
             }
             if (!isAlive() && !MonitorServer.probe()) return null;
             if (System.currentTimeMillis() >= deadline) return gameAddr();
@@ -607,7 +647,7 @@ public final class GameServerManager {
     private static void writeServerConfig(File cfg) throws Exception {
         JSONObject o = new JSONObject();
         o.put("ip", "127.0.0.1");
-        o.put("port", GAME_PORT);
+        o.put("port", activePort());
         o.put("logdir", sLogDir.getAbsolutePath() + "/");
         o.put("scriptdir", new File(new File(sBundleDir, "scripts"), "BedWar")
                 .getAbsolutePath());
