@@ -93,6 +93,8 @@ public final class GameServerManager {
     // port is used instead; dispatch and the readiness checks follow it.
     private static volatile int sGamePort = GAME_PORT;
     private static volatile boolean sPortChosen = false;
+    private static volatile File sGsStdout;
+    private static volatile int sBindRetries = 0;
 
     private GameServerManager() {}
 
@@ -173,8 +175,9 @@ public final class GameServerManager {
                     return;
                 }
                 // If another app process already owns the monitor/GameServer,
-                // stand by instead of launching a duplicate.
-                if (MonitorServer.probe()) {
+                // stand by instead of launching a duplicate. (Our own listener
+                // makes probe() true too, so check ownership.)
+                if (MonitorServer.probe() && !MonitorServer.isOwned()) {
                     L.i("gs: monitor already serving (sibling owns GameServer) — standing by");
                     return;
                 }
@@ -192,6 +195,10 @@ public final class GameServerManager {
                 }
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
+                // Old GameServer processes from an earlier run (app killed or
+                // updated) can still hold the UDP port. Kill them before we
+                // pick a port so the new GameServer can bind.
+                killOrphanGameServers();
                 sGamePort = chooseGamePort();
                 sPortChosen = true;
                 writeText(new File(sBundleDir, "game-port"), String.valueOf(sGamePort));
@@ -331,7 +338,14 @@ public final class GameServerManager {
                 // not carry it. redirectErrorStream merges stderr into it.
                 if (sLogDir != null) {
                     try { sLogDir.mkdirs(); } catch (Throwable ignored) {}
-                    pb.redirectOutput(new java.io.File(sLogDir, "gs-stdout.log"));
+                    File outFile = new File(sLogDir, "gs-stdout.log");
+                    sGsStdout = outFile;
+                    // Truncate and write the version header first, then append
+                    // the child output so the header stays at the top.
+                    writeText(outFile, Version.headerLine());
+                    pb.redirectOutput(java.lang.ProcessBuilder.Redirect.appendTo(outFile));
+                } else {
+                    sGsStdout = null;
                 }
                 pb.redirectErrorStream(true);
                 sProcess = pb.start();
@@ -372,7 +386,9 @@ public final class GameServerManager {
                         try {
                             if (sLogDir != null) {
                                 writeText(new File(sLogDir, "gs-exit.log"),
-                                        "code=" + code + " reason=" + reason
+                                        Version.headerLine()
+                                        + "version=" + Version.current() + "\n"
+                                        + "code=" + code + " reason=" + reason
                                         + " runtimeMs=" + runtimeMs
                                         + " listening=" + sListening
                                         + " listeningMs=" + sListeningMs
@@ -463,6 +479,8 @@ public final class GameServerManager {
     /** Pick the first free loopback UDP port at or above GAME_PORT. */
     private static int chooseGamePort() {
         for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
+            // Authoritative check: the kernel's own UDP socket table.
+            if (udpPortInUse(p)) continue;
             java.net.DatagramSocket ds = null;
             try {
                 ds = new java.net.DatagramSocket(null);
@@ -480,6 +498,121 @@ public final class GameServerManager {
             }
         }
         return GAME_PORT;
+    }
+
+    /** Kill GameServer / wrapper / box64 processes that this app does not own.
+     *  Only called when no sibling monitor owns the GameServer, so any match is
+     *  a leftover from an earlier run holding the old UDP port. */
+    private static void killOrphanGameServers() {
+        int self;
+        try { self = android.os.Process.myPid(); } catch (Throwable t) { return; }
+        File proc = new File("/proc");
+        File[] entries = proc.listFiles();
+        if (entries == null) return;
+        int killed = 0;
+        for (File e : entries) {
+            String name = e.getName();
+            if (!isDigits(name)) continue;
+            int pid;
+            try { pid = Integer.parseInt(name); } catch (Throwable t) { continue; }
+            if (pid == self) continue;
+            String cmd = readProcCmdline(pid);
+            if (cmd.isEmpty()) continue;
+            boolean match = cmd.contains("gameserver-bundle/GameServer")
+                    || (cmd.contains("libbox64.so") && cmd.contains("gameserver-bundle"));
+            if (!match) continue;
+            L.i("gs: killing orphan GameServer pid=" + pid);
+            try {
+                android.os.Process.sendSignal(pid, android.os.Process.SIGNAL_KILL);
+                killed++;
+            } catch (Throwable t) {
+                try {
+                    Runtime.getRuntime().exec(new String[]{"kill", "-9", String.valueOf(pid)}).waitFor();
+                    killed++;
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (killed > 0) {
+            try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+            L.i("gs: killed " + killed + " orphan GameServer process(es)");
+        }
+    }
+
+    private static boolean isDigits(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private static String readProcCmdline(int pid) {
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream("/proc/" + pid + "/cmdline");
+            byte[] buf = new byte[4096];
+            int n = in.read(buf);
+            if (n <= 0) return "";
+            StringBuilder sb = new StringBuilder(n);
+            for (int i = 0; i < n; i++) {
+                char c = (char) (buf[i] & 0xff);
+                sb.append(c == 0 ? ' ' : c);
+            }
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** True if any kernel UDP socket (IPv4 or IPv6) is bound to this port. */
+    private static boolean udpPortInUse(int port) {
+        return procUdpHasPort("/proc/net/udp", port)
+                || procUdpHasPort("/proc/net/udp6", port);
+    }
+
+    private static boolean procUdpHasPort(String path, int port) {
+        java.io.BufferedReader r = null;
+        try {
+            r = new java.io.BufferedReader(new java.io.FileReader(path));
+            if (r.readLine() == null) return false; // header
+            String hex = String.format("%04X", port);
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length < 2) continue;
+                int idx = p[1].lastIndexOf(':');
+                if (idx > 0 && p[1].substring(idx + 1).equalsIgnoreCase(hex)) return true;
+            }
+        } catch (Throwable ignored) {
+            // /proc/net/udp unavailable: fall back to the bind probe.
+        } finally {
+            if (r != null) try { r.close(); } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
+    /** Bind result reported by box64's debug log in gs-stdout.log:
+     *  1 = bound, -1 = failed, 0 = not seen yet. */
+    private static int bindStateFromStdout() {
+        File f = sGsStdout;
+        if (f == null || !f.exists()) return 0;
+        try {
+            long len = Math.min(f.length(), 262144L);
+            byte[] b = new byte[(int) len];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            int n = 0;
+            try {
+                int r;
+                while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            } finally { in.close(); }
+            String s = new String(b, 0, n, "UTF-8");
+            if (s.contains("bind done result=0")) return 1;
+            if (s.contains("bind done result=-1")) return -1;
+        } catch (Throwable ignored) {}
+        return 0;
     }
 
     /** The port the GameServer listens on (shared across app processes via
@@ -514,11 +647,13 @@ public final class GameServerManager {
      */
     public static boolean isListening() {
         if (sListening) return true;
-        // Bind probe: if the GameServer owns the chosen loopback UDP port,
-        // our bind fails with EADDRINUSE (BindException). The probe socket is
-        // closed at once, so it cannot hold the port. (A /proc/net/udp port
-        // scan gave false positives from other sockets, so the bind probe is
-        // authoritative.)
+        // The GameServer's own bind result is authoritative. The old bind
+        // probe gave a false "ready" when another process held the port.
+        int bs = bindStateFromStdout();
+        if (bs == 1) return true;
+        if (bs == -1) return false;
+        if (!"native".equals(sBox64Mode)) return false;
+        // Native (no box64 debug log) fallback: bind probe.
         java.net.DatagramSocket ds = null;
         try {
             ds = new java.net.DatagramSocket(null);
@@ -538,11 +673,29 @@ public final class GameServerManager {
     private static void startReadinessWatcher(final long launchMs) {
         Thread t = new Thread(() -> {
             while (!sExited && isAlive()) {
+                if (bindStateFromStdout() == -1) {
+                    L.e("gs", "gs: bind failed on UDP " + activePort()
+                            + " (port busy) — killing GameServer");
+                    try { sProcess.destroy(); } catch (Throwable ignored) {}
+                    if (sBindRetries < 3) {
+                        sBindRetries++;
+                        try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                        final Context ctx = sContext;
+                        if (ctx != null) {
+                            L.i("gs: retry " + sBindRetries + "/3 after bind failure");
+                            Thread r = new Thread(() -> startIfPossible(ctx), "LocalApiGsRetry");
+                            r.setDaemon(true);
+                            r.start();
+                        }
+                    }
+                    return;
+                }
                 if (isListening() && isAlive()) {
                     long dt = System.currentTimeMillis() - launchMs;
                     if (!sListening) {
                         sListening = true;
                         sListeningMs = dt;
+                        sBindRetries = 0;
                         L.gs("gs: listening on 127.0.0.1:" + activePort()
                                 + " after " + dt + " ms");
                         L.counterInc("gs.listening");

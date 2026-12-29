@@ -68,6 +68,9 @@ python3 "$REPO/scripts/patch_rsa_key.py" "$BUILD/apktool_out"
 echo "== patch_enterminigame.py (drop stale EnterMiniGameTask gameType override) =="
 python3 "$REPO/scripts/patch_enterminigame.py" "$BUILD/apktool_out"
 
+echo "== patch_version.py (build version in APK + logs) =="
+python3 "$REPO/scripts/patch_version.py" "$BUILD/apktool_out"
+
 
 # --- embedded server dex ---
 echo "== build_server_dex.sh =="

@@ -40,13 +40,16 @@ public final class LocalServer {
         Context app = context.getApplicationContext();
         File filesDir = app.getFilesDir();
         File externalFilesDir = app.getExternalFilesDir(null);
+        Version.load(app);
         L.configure(externalFilesDir != null ? externalFilesDir : filesDir);
         L.installCrashHandler();
         L.i("diagnostics: device=" + android.os.Build.MANUFACTURER + " "
                 + android.os.Build.MODEL + " sdk=" + android.os.Build.VERSION.SDK_INT
+                + " version=" + Version.current()
                 + " filesDir=" + filesDir.getAbsolutePath()
                 + " externalFilesDir=" + (externalFilesDir == null ? "null"
                         : externalFilesDir.getAbsolutePath()));
+        Version.checkLatestAsync();
         // Seed assets ship inside the APK (tiny data, NOT the streamed icon
         // bytes): the real skin catalog capture + the client's own game
         // ScriptSetting. They are copied into the files dir once so the

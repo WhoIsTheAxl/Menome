@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-release
+  cancel-in-progress: false
+
 jobs:
   build:
     # x86 runner: apktool's bundled aapt2 is x86-only; native execution
@@ -30,10 +34,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/fetch_release_asset.py base-apk-1.24.4.apk base.apk
 
+      - name: Compute build version (v0.0.N, starts at v0.0.1)
+        id: version
+        run: |
+          git fetch --tags --force --quiet || true
+          latest=$(git tag -l 'build-v0.0.*' | sed 's/^build-v0\.0\.//' | grep -E '^[0-9]+$' | sort -n | tail -1)
+          next=$(( ${latest:-0} + 1 ))
+          ver="0.0.${next}"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "Build version: v${ver}"
+
       - name: Build patched + signed APK
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_APK: ${{ github.workspace }}/base.apk
+          MENOME_VERSION: ${{ steps.version.outputs.version }}
         run: |
           chmod +x scripts/build_signed_apk.sh
           scripts/build_signed_apk.sh
@@ -56,7 +71,21 @@ jobs:
           fi
           # Keep a single "latest" build per push: overwrite instead of
           # accumulating one release per run.
-          gh release create latest --title "Menome localapi (latest)" \
-            --notes "Automated patched build (client API rewired to the embedded loopback server)." \
+          VER="${{ steps.version.outputs.version }}"
+          gh release create latest --title "Menome v${VER} (latest)" \
+            --notes "Automated build v${VER} (client API rewired to the embedded loopback server)." \
             --prerelease 2>/dev/null || true
+          gh release edit latest --title "Menome v${VER} (latest)" \
+            --notes "Automated build v${VER} (client API rewired to the embedded loopback server)."
           gh release upload latest dist/Menome-localapi.apk --clobber
+          echo "${VER}" > dist/version.txt
+          gh release upload latest dist/version.txt --clobber
+          # Tag the source commit with this build version. The tag prefix is
+          # not "v*" so this tag does not trigger another build.
+          TAG="build-v${VER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG" || echo "tag push failed"
+          fi

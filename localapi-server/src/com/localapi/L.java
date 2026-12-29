@@ -484,8 +484,14 @@ public final class L {
         if (file.exists() && file.length() + bytes.length > MAX_LOG_BYTES) {
             rotate(file);
         }
+        boolean fresh = !file.exists() || file.length() == 0;
         FileOutputStream out = new FileOutputStream(file, true);
         try {
+            if (fresh) {
+                // Version header: each log file shows the build version and
+                // whether it is the latest published build.
+                out.write(Version.headerLine().getBytes(StandardCharsets.UTF_8));
+            }
             out.write(bytes);
             out.flush();
         } finally {

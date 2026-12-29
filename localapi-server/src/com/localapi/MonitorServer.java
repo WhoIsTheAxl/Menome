@@ -93,6 +93,13 @@ public final class MonitorServer {
         }
     }
 
+    /** True if this process owns the monitor listener. */
+    public static boolean isOwned() {
+        synchronized (LOCK) {
+            return sListener != null && !sListener.isClosed();
+        }
+    }
+
     public static boolean gameConnected() {
         Socket s = sGame;
         return s != null && s.isConnected() && !s.isClosed();
