@@ -19,19 +19,46 @@ TARGET_CLASS = "EnterMiniGameTask.smali"
 OVERRIDE_FIELD = "Lcom/sandboxol/web/Dispatch;->gameType:Ljava/lang/String;"
 
 
-def patch_file(path: Path) -> int:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    lines = text.splitlines(keepends=True)
-    out = []
-    removed = 0
-    for line in lines:
-        if "iput-object" in line and OVERRIDE_FIELD in line:
-            removed += 1
+import re
+
+
+def value_regs_from_p0(method_text: str) -> set:
+    """Registers loaded via `iget-object vX, p0, ...:Ljava/lang/String;`."""
+    regs = set()
+    for m in re.finditer(r"iget-object\s+(v\d+),\s*p0,\s*\S+->\S+:Ljava/lang/String;", method_text):
+        regs.add(m.group(1))
+    return regs
+
+
+def patch_obfuscated(path: Path, text: str) -> int:
+    """Remove iput-object lines whose value came from p0's gameType field."""
+    # Process method by method so register sets stay local.
+    method_re = re.compile(r"(\.method.*?\.end method)", re.S)
+    removed_total = 0
+    new_text = text
+    for mm in method_re.finditer(text):
+        method = mm.group(1)
+        if "GameDispatch" not in method:
             continue
-        out.append(line)
-    if removed:
-        path.write_text("".join(out), encoding="utf-8")
-    return removed
+        regs = value_regs_from_p0(method)
+        if not regs:
+            continue
+        lines = method.splitlines(keepends=True)
+        out_lines = []
+        removed = 0
+        for line in lines:
+            m = re.search(r"iput-object\s+(v\d+),\s*(v\d+),\s*\S+->\S+:Ljava/lang/String;", line)
+            if m and m.group(1) in regs:
+                removed += 1
+                continue
+            out_lines.append(line)
+        if removed:
+            new_method = "".join(out_lines)
+            new_text = new_text.replace(method, new_method, 1)
+            removed_total += removed
+    if removed_total:
+        path.write_text(new_text, encoding="utf-8")
+    return removed_total
 
 
 def main() -> int:
@@ -39,17 +66,34 @@ def main() -> int:
     if not root.is_dir():
         print("patch_enterminigame: smali root %s not found - skip" % root)
         return 0
+    # The retail APK is obfuscated, so the class is not named EnterMiniGameTask.
+    # Locate it by its distinctive log tag instead.
+    needles = ("Web:Enter.GameDispatch", "Enter.GameDispatch")
+    candidates = []
+    for smali in root.rglob("*.smali"):
+        try:
+            text = smali.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if any(n in text for n in needles):
+            candidates.append((smali, text))
+    print("patch_enterminigame: found %d candidate file(s) containing GameDispatch log" % len(candidates))
     hits = 0
-    files = 0
-    for smali in root.rglob(TARGET_CLASS):
-        files += 1
-        n = patch_file(smali)
+    for smali, text in candidates:
+        print("CANDIDATE: " + str(smali.relative_to(root)))
+        # Show a small window around the log tag for manual inspection.
+        idx = text.find("GameDispatch")
+        start = max(0, idx - 400)
+        end = min(len(text), idx + 400)
+        print("SNIPPET_START")
+        print(text[start:end])
+        print("SNIPPET_END")
+        n = patch_obfuscated(smali, text)
         hits += n
         print("patch_enterminigame: %s -> removed %d override(s)" % (smali.relative_to(root), n))
-    if files == 0:
-        print("patch_enterminigame: no EnterMiniGameTask.smali found under %s (nothing to do)" % root)
-    else:
-        print("patch_enterminigame: %d file(s) scanned, %d override(s) removed" % (files, hits))
+    if not candidates:
+        print("patch_enterminigame: no candidate found (nothing to do)")
+    print("patch_enterminigame: total %d override(s) removed" % hits)
     return 0
 
 
