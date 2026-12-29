@@ -68,7 +68,9 @@ def main() -> int:
         return 0
     # The retail APK is obfuscated, so the class is not named EnterMiniGameTask.
     # Locate it by its distinctive log tag instead.
-    needles = ("Web:Enter.GameDispatch", "Enter.GameDispatch")
+    # Try several anchors; retail APK is obfuscated and may have dropped logs.
+    needles = ("Web:Enter.GameDispatch", "Enter.GameDispatch", "GameDispatch",
+               "miniGameDispatcher", "/v1/dispatch", "onEnterMiniGame")
     candidates = []
     for smali in root.rglob("*.smali"):
         try:
@@ -79,15 +81,23 @@ def main() -> int:
             candidates.append((smali, text))
     print("patch_enterminigame: found %d candidate file(s) containing GameDispatch log" % len(candidates))
     hits = 0
+    print("patch_enterminigame: candidate paths:")
     for smali, text in candidates:
-        print("CANDIDATE: " + str(smali.relative_to(root)))
-        # Show a small window around the log tag for manual inspection.
-        idx = text.find("GameDispatch")
-        start = max(0, idx - 400)
-        end = min(len(text), idx + 400)
-        print("SNIPPET_START")
-        print(text[start:end])
-        print("SNIPPET_END")
+        print("  " + str(smali.relative_to(root)))
+    for smali, text in candidates:
+        # Show a snippet for the first few candidates only.
+        if candidates.index((smali, text)) < 5:
+            idx = -1
+            for n in needles:
+                idx = text.find(n)
+                if idx >= 0:
+                    break
+            if idx >= 0:
+                start = max(0, idx - 300)
+                end = min(len(text), idx + 300)
+                print("SNIPPET_START " + str(smali.relative_to(root)))
+                print(text[start:end])
+                print("SNIPPET_END")
         n = patch_obfuscated(smali, text)
         hits += n
         print("patch_enterminigame: %s -> removed %d override(s)" % (smali.relative_to(root), n))
