@@ -71,6 +71,9 @@ python3 "$REPO/scripts/patch_enterminigame.py" "$BUILD/apktool_out"
 echo "== patch_version.py (build version in APK + logs) =="
 python3 "$REPO/scripts/patch_version.py" "$BUILD/apktool_out"
 
+echo "== patch_localpay.py (local free purchases on devices without Google Play) =="
+python3 "$REPO/scripts/patch_localpay.py"
+
 
 # --- embedded server dex ---
 echo "== build_server_dex.sh =="

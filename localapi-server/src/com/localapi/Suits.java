@@ -149,7 +149,12 @@ final class Suits {
         }
         out.put("decorationInfoList", componentJson);
         out.put("shopDecorationInfos", componentJson);
-        out.put("limitedTimes", new JSONArray());
+        // Do NOT emit an empty limitedTimes list: the client binding
+        // (ItemNewDressSuitBindingImpl.executeBindings) calls
+        // getLimitedTimes().get(0) whenever the field is non-null, and an
+        // empty list crashes with IndexOutOfBoundsException. A missing field
+        // parses to null and the binding skips the price tag safely.
+        out.remove("limitedTimes");
         out.put("hasPurchase", owned(store, user, out.optLong("suitId")) ? 1 : 0);
         out.put("buyTime", owned(store, user, out.optLong("suitId"))
                 ? String.valueOf(System.currentTimeMillis()) : "");

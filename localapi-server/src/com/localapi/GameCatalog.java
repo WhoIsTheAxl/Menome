@@ -21,8 +21,8 @@ import org.json.JSONObject;
  */
 final class GameCatalog {
 
-    /** 6 = per-game cover icons from the seed icon pack. */
-    private static final int CATALOG_VERSION = 6;
+    /** 7 = warmUpResponse game detail for the detail page. */
+    private static final int CATALOG_VERSION = 7;
 
     /** Default cover/logo served by the local API for every catalog game. */
     private static final String DEFAULT_COVER_URL =
@@ -104,6 +104,7 @@ final class GameCatalog {
         if (!root.has("nextRoomId")) root.put("nextRoomId", 90001);
         if (!root.has("gamePurchases")) root.put("gamePurchases", new JSONArray());
         if (ensurePremium(root)) dirty = true;
+        if (ensureWarmUp(root)) dirty = true;
         if (dirty) {
             L.i("catalog generated: " + root.optJSONArray("games").length()
                     + " games, " + root.optJSONArray("categories").length()
@@ -224,6 +225,74 @@ final class GameCatalog {
             }
         }
         if (dirty) L.i("catalog: per-game cover icons applied");
+        return dirty;
+    }
+
+    /**
+     * Each catalog game carries a warmUpResponse block. The client detail
+     * page shows its description from Game.warmUpResponse.gameDetail
+     * (decompiled gamedetail/c/a/a/C + GameWarmUpResponse). Runs every boot
+     * so old catalogs heal without losing other state.
+     */
+    private static boolean ensureWarmUp(JSONObject root) {
+        JSONArray games = root.optJSONArray("games");
+        if (games == null) return false;
+        boolean dirty = false;
+        for (int i = 0; i < games.length(); i++) {
+            JSONObject g = games.optJSONObject(i);
+            if (g == null) continue;
+            String detail = g.optString("gameDetail", "");
+            if (detail.isEmpty()) detail = g.optString("gameTitle", "Game");
+            String title = g.optString("gameTitle", "Game");
+            String cover = g.optString("gameCoverPic", DEFAULT_COVER_URL);
+            JSONObject w = g.optJSONObject("warmUpResponse");
+            boolean changed = false;
+            if (w == null) {
+                w = new JSONObject();
+                g.put("warmUpResponse", w);
+                changed = true;
+            }
+            if (!detail.equals(w.optString("gameDetail", ""))) {
+                w.put("gameDetail", detail);
+                changed = true;
+            }
+            if (!title.equals(w.optString("gameTitle", ""))) {
+                w.put("gameTitle", title);
+                changed = true;
+            }
+            if (!g.optString("gameId", "").equals(w.optString("gameId", ""))) {
+                w.put("gameId", g.optString("gameId", ""));
+                changed = true;
+            }
+            if (!cover.equals(w.optString("gameCoverPic", ""))) {
+                w.put("gameCoverPic", cover);
+                changed = true;
+            }
+            if (!w.has("isPublish")) {
+                w.put("isPublish", 1);
+                changed = true;
+            }
+            if (!w.has("featuredPlay")) {
+                w.put("featuredPlay", new JSONArray());
+                changed = true;
+            }
+            if (!w.has("bannerPic")) {
+                JSONArray bp = new JSONArray();
+                bp.put(cover);
+                w.put("bannerPic", bp);
+                changed = true;
+            }
+            if (!w.has("images")) {
+                w.put("images", new JSONArray());
+                changed = true;
+            }
+            if (!w.has("authorInfo")) {
+                w.put("authorInfo", new JSONObject());
+                changed = true;
+            }
+            if (changed) dirty = true;
+        }
+        if (dirty) L.i("catalog: game descriptions (warmUpResponse) applied");
         return dirty;
     }
 

@@ -2810,6 +2810,44 @@ final class Handlers {
         return fail("unknown product: " + sku);
     }
 
+    /**
+     * GET /localapi/local_purchase?userId=&sku= — instant local purchase used
+     * by the client-side LocalPay helper on devices without Google Play. It
+     * credits the same product catalog (gold/diamond pack or VIP) for free.
+     */
+    static String localPurchase(String userIdRaw, String sku, StateStore store) {
+        long userId = parseLong(userIdRaw, 0);
+        JSONObject u = store.findByUserId(userId);
+        if (u == null) return fail("user not found");
+        if (sku == null || sku.isEmpty()) return fail("sku required");
+        JSONArray prods = ensureProducts(store);
+        JSONObject product = null;
+        for (int i = 0; i < prods.length(); i++) {
+            JSONObject p = prods.optJSONObject(i);
+            if (p != null && sku.equals(p.optString("productId"))) {
+                product = p;
+                break;
+            }
+        }
+        if (product == null) return fail("unknown product: " + sku);
+        if (product.optBoolean("isVip")) {
+            int level = product.optInt("level", 1);
+            u.put("vip", Math.max(u.optInt("vip"), level));
+            String until = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
+                    java.util.Locale.US).format(
+                    new java.util.Date(System.currentTimeMillis() + 30L * 86_400_000L));
+            u.put("expireDate", until);
+        } else {
+            long qty = product.optLong("golds") + product.optLong("diamonds");
+            store.award(u, product.optInt("currency") == 2 ? "golds" : "diamonds", qty);
+            store.award(u, "gDiamonds", product.optLong("gift"));
+        }
+        recordPay(store, u, product, 0);
+        store.save();
+        L.i("local purchase: userId=" + userId + " sku=" + sku);
+        return envelope("obj", rechargeEntity(u, 0).toString());
+    }
+
     private static void recordPay(StateStore store, JSONObject u, JSONObject product,
                                   long qty) {
         JSONObject st = store.userState(u);

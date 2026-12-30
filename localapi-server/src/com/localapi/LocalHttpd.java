@@ -177,6 +177,17 @@ public class LocalHttpd extends NanoHTTPD {
             return respond("{\"code\":1,\"data\":\"ok\"}");
         }
 
+        // Instant local purchase used by the on-device LocalPay helper
+        // (bypasses Google Play billing on devices without Google services).
+        if ("GET".equals(verb) && uri != null
+                && uri.equals("/localapi/local_purchase")) {
+            String userId = session.getParameters().get("userId") == null ? null
+                    : session.getParameters().get("userId").get(0);
+            String sku = session.getParameters().get("sku") == null ? null
+                    : session.getParameters().get("sku").get(0);
+            return respond(Handlers.localPurchase(userId, sku, store));
+        }
+
         // Uploaded files are served back at /files/<id> (the URL returned by
         // the upload handlers). Plain GET, served before the Retrofit routing.
         if ("GET".equals(verb) && uri != null && uri.startsWith("/files/")) {
