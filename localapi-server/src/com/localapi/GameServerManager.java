@@ -60,7 +60,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2", "libnoatexit.so"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b11"; // + BOX64_LD_PRELOAD noatexit (host LD_PRELOAD crashed box64 early, hiding box64.log)
+    private static final String STAGE_VERSION = "g1008-b12"; // + auto sendLoginResult on PlayerLoginEvent (fixes 15s validation timeout)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
@@ -167,6 +167,7 @@ public final class GameServerManager {
                             64 * 1024 * 1024);
                     untarGz(tar, sBundleDir);
                     writeText(marker, expectedStage);
+                    patchScriptMain();
                     L.i("gs: bundle staged at " + sBundleDir);
                 }
             } catch (Throwable t) {
@@ -189,6 +190,7 @@ public final class GameServerManager {
                     sBundleDir = new File(context.getFilesDir(), BUNDLE_DIR);
                     sBundleDir.mkdirs();
                 }
+                patchScriptMain();
                 try { extractAssetLibs(context); } catch (Throwable ignored) {}
                 File cfg = new File(sBundleDir, "serverConfig.json");
                 if (bin == null) {
@@ -1450,6 +1452,35 @@ public final class GameServerManager {
             out.write(s.getBytes("UTF-8"));
             out.close();
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * The BedWars bundle ships no PlayerLoginEvent handler, so the C++
+     * GameServer never sends S2CPacketLoginResult (emSucc) and the client's
+     * 15 s "checking user data" timer never resets. Inject a minimal handler
+     * that sends the success result (and keeps the normal spawn flow).
+     */
+    private static void patchScriptMain() {
+        try {
+            if (sBundleDir == null) return;
+            File f = new File(sBundleDir, "scripts/BedWar/ScriptMain.lua");
+            if (!f.exists()) return;
+            String cur = readText(f);
+            if (cur.contains("MENOME_LOGIN_RESULT_PATCH")) return;
+            String patch = "\n\n-- MENOME_LOGIN_RESULT_PATCH\n" +
+                    "pcall(function()\n" +
+                    "  if PlayerLoginEvent and PlayerLoginEvent.registerCallBack then\n" +
+                    "    PlayerLoginEvent.registerCallBack(function(peer, clientInfo, enableIndie, gameTimeToday)\n" +
+                    "      pcall(function() peer:sendLoginResult(true, 0, \"\", 1, 8) end)\n" +
+                    "      return true\n" +
+                    "    end)\n" +
+                    "  end\n" +
+                    "end)\n";
+            writeText(f, cur + patch);
+            L.i("gs: patched ScriptMain.lua for login result");
+        } catch (Throwable t) {
+            L.e("gs: patchScriptMain failed: " + t);
+        }
     }
 
     private static String safeCmd(java.util.List<String> cmd) {
