@@ -88,7 +88,11 @@ public final class GameServerManager {
     private static volatile String sBox64Dynarec = "1";
     // BOX64_NODYNAREC: address range to keep in interpreter mode, e.g.
     //   "0x7f000000-0x7f100000". Empty = none.
-    private static volatile String sBox64NodynaRec = "";
+    // Default excludes pthread_condattr_setpshared (and its internal helper at
+    // +0x300) in the emulated libc: Box64's dynarec segfaults (SIGBUS) while
+    // JIT-compiling the TLS canary load in that block. The user can override
+    // this via box64.env.
+    private static volatile String sBox64NodynaRec = "0x3f0409c4e0-0x3f0409cc80";
     // BOX64_DYNAREC_TEST: "1" compares interpreter and Dynarec results
     //   instruction by instruction (very slow, debugging only).
     private static volatile String sBox64DynarecTest = "0";
@@ -406,7 +410,7 @@ public final class GameServerManager {
                             reason = "sigabrt";
                         } else if (code == 137) {
                             reason = "sigkill";
-                        } else if (code == 138) {
+                        } else if (code == 135) {
                             reason = "sigbus";
                         } else {
                             reason = "exit_" + code;
@@ -419,8 +423,10 @@ public final class GameServerManager {
                         // program) is suspected. Skipped when the user explicitly
                         // chose a mode via box64.env, or after one fallback.
                         try {
-                            boolean crashExit = (code == 132 || code == 134 || code == 136
-                                    || code == 138 || code == 139);
+                            // Signal exits: 128+4 SIGILL, 128+6 SIGABRT,
+                            // 128+7 SIGBUS, 128+8 SIGFPE, 128+11 SIGSEGV.
+                            boolean crashExit = (code == 132 || code == 134 || code == 135
+                                    || code == 136 || code == 139);
                             if (crashExit && runtimeMs < 120000L
                                     && "dynarec".equals(sBox64Mode)
                                     && !sDynarecUserForced
