@@ -96,6 +96,12 @@ final class DressShop {
         if (!out.has("limitedTimes")) out.put("limitedTimes", new JSONArray());
         if (!out.has("tag")) out.put("tag", new JSONArray());
         if (!out.has("occupyPosition")) out.put("occupyPosition", new JSONArray());
+        if (!out.has("camera")) out.put("camera", "");
+        if (!out.has("classify")) out.put("classify", "");
+        if (!out.has("details")) out.put("details", "");
+        if (!out.has("name")) out.put("name", "");
+        if (!out.has("resourceId")) out.put("resourceId", "");
+        if (!out.has("iconUrl")) out.put("iconUrl", "");
         if (!out.has("suitId")) out.put("suitId", 0);
         if (!out.has("suitPrice")) out.put("suitPrice", 0);
         if (!out.has("remainingDays")) out.put("remainingDays", 0);
@@ -201,10 +207,7 @@ final class DressShop {
     static synchronized boolean buy(StateStore store, JSONObject user, long dressId) {
         JSONObject d = byId(store, dressId);
         if (d == null) return false;
-        long price = d.optLong("price");
-        String kind = d.optInt("currency") == 2 ? "golds" : "diamonds";
-        if (user.optLong(kind) < price) return false;
-        store.award(user, kind, -price);
+        // Mocked payment system: purchases are free (no currency deduction).
         markOwned(store, user, dressId);
         d.put("hasPurchase", 1);
         store.save();

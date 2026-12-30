@@ -762,6 +762,8 @@ final class Handlers {
         w.put("gameName", g.optString("gameName"));
         w.put("gameCoverPic", g.optString("gameCoverPic"));
         w.put("gameDetail", g.optString("gameDetail"));
+        w.put("introduction", g.optString("gameDetail"));
+        w.put("remark", g.optString("gameDetail"));
         w.put("isPublish", 1);
         return envelope("obj", w.toString());
     }
@@ -1517,16 +1519,11 @@ final class Handlers {
                 return fail("prop already owned");
             }
         }
-        String kind = prop.optInt("currency") == 2 ? "golds" : "diamonds";
-        long price = prop.optLong("price");
-        if (u.optLong(kind) < price) {
-            return fail("insufficient " + kind);
-        }
-        store.award(u, kind, -price);
+        // Mocked payment system: purchases are free (no currency deduction).
         owned.put(propsId);
         store.save();
         L.i("buyGameProp: userId=" + u.optLong("userId") + " game=" + gameId
-                + " prop=" + propsId + " -" + price + " " + kind);
+                + " prop=" + propsId + " (free)");
         return envelope("none", null);
     }
 
@@ -1571,14 +1568,7 @@ final class Handlers {
         }
         int currency = pay.optInt("currency", 1);
         long price = pay.optLong("qty", 0);
-        String kind = (currency == 2) ? "golds" : "diamonds";
-        if (u.optLong(kind) < price) {
-            return failCode(currency == 2
-                            ? ErrorCodes.GAME_GOLDS_NOT_ENOUGH
-                            : ErrorCodes.GAME_DIAMONDS_NOT_ENOUGH,
-                    currency == 2 ? "golds not enough" : "diamonds not enough");
-        }
-        store.award(u, kind, -price);
+        // Mocked payment system: purchases are free (no currency deduction).
         String orderId = "ORD" + System.currentTimeMillis()
                 + String.format(java.util.Locale.US, "%05d",
                         (int) (u.optLong("userId") % 100000));
@@ -1586,7 +1576,7 @@ final class Handlers {
                 price, currency, orderId);
         store.save();
         L.i("payGame: userId=" + u.optLong("userId") + " game=" + gameId
-                + " -" + price + " " + kind + " order=" + orderId);
+                + " (free) order=" + orderId);
         JSONObject out = new JSONObject();
         out.put("userId", u.optLong("userId"));
         out.put("diamonds", u.optLong("diamonds"));
@@ -1927,7 +1917,13 @@ final class Handlers {
         JSONArray list = DressShop.ensureType(store, typeId);
         JSONArray out = new JSONArray();
         for (int i = 0; i < list.length(); i++) {
-            out.put(DressShop.singleJson(store, u, list.getJSONObject(i)));
+            try {
+                JSONObject d = list.optJSONObject(i);
+                if (d == null) continue;
+                out.put(DressShop.singleJson(store, u, d));
+            } catch (Throwable t) {
+                L.e("dressList: skip bad item typeId=" + typeId + " i=" + i + ": " + t);
+            }
         }
         return envelope("list", out.toString());
     }
@@ -5170,9 +5166,8 @@ final class Handlers {
             }
         }
         if (found == null) return fail("unknown product: " + productId);
-        long price = (long) found[4];
-        if (u.optLong("golds") < price) return fail("golds not enough");
-        u.put("golds", u.optLong("golds") - price);
+        // Mocked payment system: VIP is free (no golds deduction).
+        long price = 0;
         int months = (int) found[1];
         long now = System.currentTimeMillis();
         long base = now;
@@ -5277,15 +5272,15 @@ final class Handlers {
         JSONObject u = requireUser(ctx, store);
         if (u == null) return failCode(ErrorCodes.NOT_LOGIN, NO_AUTH);
         JSONObject h = new JSONObject();
-        h.put("activityDesc", "");
-        h.put("activityTitle", "");
+        h.put("activityDesc", "Welcome to Menome. Play games and earn rewards.");
+        h.put("activityTitle", "Menome Event");
         h.put("candy", halloweenCandy(u));
-        h.put("candyRate", 0);
+        h.put("candyRate", 1);
         h.put("rewardList", new JSONArray());
-        h.put("status", 0);
+        h.put("status", 1);
         h.put("surplusGCube", 0);
-        h.put("surplusSeconds", 0);
-        h.put("surplusTime", 0);
+        h.put("surplusSeconds", 86400);
+        h.put("surplusTime", System.currentTimeMillis() + 86400000L);
         h.put("taskList", new JSONArray());
         h.put("taskRewardIcon", "");
         return envelope("obj", h.toString());

@@ -141,6 +141,8 @@ final class GameCatalog {
         g.put("gameBannerVideoInfos", new JSONArray());
         g.put("gameDetail", "A premium locally hosted experience. "
                 + "Unlock it once with diamonds — everything runs on your own server.");
+        g.put("introduction", g.optString("gameDetail"));
+        g.put("remark", g.optString("gameDetail"));
         JSONArray types = new JSONArray();
         types.put("Mini Games");
         g.put("gameTypes", types);
@@ -344,6 +346,8 @@ final class GameCatalog {
             g.put("gameBannerVideoInfos", new JSONArray());
             g.put("gameDetail", title + " — " + englishDetail(name)
                     + " Play it on your own local server.");
+            g.put("introduction", g.optString("gameDetail"));
+            g.put("remark", g.optString("gameDetail"));
             long typeId = categoryIdFor(name, categories);
             JSONArray types = new JSONArray();
             types.put(categoryNameFor(categories, typeId));
@@ -543,6 +547,8 @@ final class GameCatalog {
             g.put("gameBannerVideoInfos", new JSONArray());
             g.put("gameDetail", name + " — a locally hosted " + cat.optString("typeName")
                     + " experience. Everything runs on your own server.");
+            g.put("introduction", g.optString("gameDetail"));
+            g.put("remark", g.optString("gameDetail"));
             JSONArray types = new JSONArray();
             types.put(cat.optString("typeName"));
             g.put("gameTypes", types);
