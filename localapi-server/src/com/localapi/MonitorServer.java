@@ -46,8 +46,14 @@ public final class MonitorServer {
 
     private static final Object LOCK = new Object();
     private static ServerSocket sListener;
-    private static volatile Socket sGame;
-    private static volatile DataOutputStream sOut;
+    // Support multiple concurrent game-server connections so a new accept
+    // does not clobber an existing one (which caused connection flapping and
+    // lost user-attr pushes). Attrs are pushed to every connected game.
+    private static final java.util.Set<Socket> sGames = new java.util.HashSet<Socket>();
+    private static final java.util.List<DataOutputStream> sOuts =
+            new java.util.ArrayList<DataOutputStream>();
+    private static final java.util.List<String> sPendingAttrs =
+            new java.util.ArrayList<String>();
     private static Thread sAcceptThread;
     private static Thread sReadThread;
 
@@ -101,8 +107,12 @@ public final class MonitorServer {
     }
 
     public static boolean gameConnected() {
-        Socket s = sGame;
-        return s != null && s.isConnected() && !s.isClosed();
+        synchronized (LOCK) {
+            for (Socket s : sGames) {
+                if (s != null && s.isConnected() && !s.isClosed()) return true;
+            }
+            return false;
+        }
     }
 
     private static void acceptLoop() {
@@ -110,15 +120,16 @@ public final class MonitorServer {
             try {
                 Socket s = sListener.accept();
                 L.i("monitor: game server connected from " + s.getRemoteSocketAddress());
+                DataOutputStream out;
                 synchronized (LOCK) {
-                    Socket old = sGame;
-                    if (old != null) try { old.close(); } catch (IOException ignored) {}
-                    sGame = s;
-                    sOut = new DataOutputStream(new java.io.BufferedOutputStream(
+                    sGames.add(s);
+                    out = new DataOutputStream(new java.io.BufferedOutputStream(
                             s.getOutputStream()));
+                    sOuts.add(out);
                 }
                 final Socket sock = s;
-                Thread r = new Thread(() -> readLoop(sock), "LocalApiMonitorRead");
+                final DataOutputStream sout = out;
+                Thread r = new Thread(() -> readLoop(sock, sout), "LocalApiMonitorRead");
                 r.setDaemon(true);
                 r.start();
             } catch (Throwable t) {
@@ -129,7 +140,7 @@ public final class MonitorServer {
         }
     }
 
-    private static void readLoop(Socket sock) {
+    private static void readLoop(Socket sock, DataOutputStream sout) {
         try {
             DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(
                     sock.getInputStream()));
@@ -148,8 +159,10 @@ public final class MonitorServer {
         } catch (Throwable t) {
             L.i("monitor: game connection closed (" + t + ")");
             synchronized (LOCK) {
-                if (sGame == sock) { sGame = null; sOut = null; }
+                sGames.remove(sock);
+                sOuts.remove(sout);
             }
+            try { sock.close(); } catch (IOException ignored) {}
         }
     }
 
@@ -158,6 +171,7 @@ public final class MonitorServer {
             case G2R_CONNECT:
                 L.i("monitor: G2R_CONNECT " + abbreviate(json));
                 send(R2G_CONNECT_REPLY, "{}");
+                flushPendingAttrs();
                 break;
             case G2R_HEARTBEAT:
                 break; // steady state, too noisy to log
@@ -190,23 +204,61 @@ public final class MonitorServer {
     }
 
     private static void send(int type, String json) {
-        DataOutputStream out = sOut;
-        if (out == null) {
+        java.util.List<DataOutputStream> outs;
+        synchronized (LOCK) {
+            outs = new java.util.ArrayList<DataOutputStream>(sOuts);
+        }
+        if (outs.isEmpty()) {
             L.e("monitor: cannot send type " + type + " — no game connection");
             return;
         }
-        try {
-            byte[] payload = json.getBytes("UTF-8");
-            synchronized (LOCK) {
-                out.writeInt(payload.length + 4);
-                out.writeInt(type);
-                out.write(payload);
-                out.flush();
+        byte[] payload;
+        try { payload = json.getBytes("UTF-8"); }
+        catch (Throwable t) { L.e("monitor send encode failed: " + t); return; }
+        for (DataOutputStream out : outs) {
+            try {
+                synchronized (LOCK) {
+                    out.writeInt(payload.length + 4);
+                    out.writeInt(type);
+                    out.write(payload);
+                    out.flush();
+                }
+            } catch (Throwable t) {
+                L.e("monitor send type " + type + " failed: " + t);
             }
-            L.d("monitor", "frame out type=" + type + " payload=" + payload.length
-                    + " hex=" + hexPrefix(payload, 48));
-        } catch (Throwable t) {
-            L.e("monitor send type " + type + " failed: " + t);
+        }
+        L.d("monitor", "frame out type=" + type + " payload=" + payload.length
+                + " hex=" + hexPrefix(payload, 48));
+    }
+
+    /** Flush any queued user-attr payloads to the current game connection. */
+    private static void flushPendingAttrs() {
+        java.util.List<DataOutputStream> outs;
+        synchronized (LOCK) {
+            if (sPendingAttrs.isEmpty()) return;
+            outs = new java.util.ArrayList<DataOutputStream>(sOuts);
+        }
+        if (outs.isEmpty()) return;
+        synchronized (LOCK) {
+            java.util.List<String> copy = new java.util.ArrayList<String>(sPendingAttrs);
+            sPendingAttrs.clear();
+            for (String payload : copy) {
+                boolean ok = true;
+                for (DataOutputStream out : outs) {
+                    try {
+                        byte[] p = payload.getBytes("UTF-8");
+                        out.writeInt(p.length + 4);
+                        out.writeInt(R2G_USER_ATTR);
+                        out.write(p);
+                        out.flush();
+                    } catch (Throwable t) {
+                        L.e("monitor flushPendingAttrs failed: " + t);
+                        ok = false;
+                    }
+                }
+                if (ok) L.i("monitor: flushed queued user attr");
+                else { synchronized (LOCK) { sPendingAttrs.add(payload); } break; }
+            }
         }
     }
 
@@ -233,8 +285,34 @@ public final class MonitorServer {
             JSONObject skin = new JSONObject();
             skin.put("skin_color", "255-225-195-255");
             o.put("skin", skin);
-            send(R2G_USER_ATTR, o.toString());
-            L.i("monitor: pushed user attr uid=" + uid + " reqId=" + requestId);
+            String payload = o.toString();
+            java.util.List<DataOutputStream> outs;
+            synchronized (LOCK) {
+                outs = new java.util.ArrayList<DataOutputStream>(sOuts);
+            }
+            if (!outs.isEmpty()) {
+                boolean ok = true;
+                for (DataOutputStream out : outs) {
+                    try {
+                        byte[] p = payload.getBytes("UTF-8");
+                        synchronized (LOCK) {
+                            out.writeInt(p.length + 4);
+                            out.writeInt(R2G_USER_ATTR);
+                            out.write(p);
+                            out.flush();
+                        }
+                    } catch (Throwable t) {
+                        L.e("monitor pushUserAttr send failed: " + t);
+                        ok = false;
+                    }
+                }
+                if (ok) L.i("monitor: pushed user attr uid=" + uid + " reqId=" + requestId);
+                else sPendingAttrs.add(payload);
+            } else {
+                L.i("monitor: queueing user attr uid=" + uid + " reqId=" + requestId
+                        + " (no game connection yet)");
+                synchronized (LOCK) { sPendingAttrs.add(payload); }
+            }
         } catch (Throwable t) {
             L.e("monitor pushUserAttr failed: " + t);
         }

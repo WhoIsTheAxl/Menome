@@ -433,6 +433,15 @@ public final class GameServerManager {
                                     Thread fb = new Thread(() -> {
                                         try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
                                         if (isAlive()) return;
+                                        // Do not launch a duplicate GameServer if another one is
+                                        // already serving the monitor (e.g. a sibling process).
+                                        boolean monitorServing = MonitorServer.isOwned()
+                                                ? MonitorServer.gameConnected()
+                                                : MonitorServer.probe();
+                                        if (monitorServing) {
+                                            L.e("gs: interpreter fallback skipped — monitor already serving");
+                                            return;
+                                        }
                                         try { startIfPossible(ctx); } catch (Throwable t) {
                                             L.e("gs: interpreter fallback launch failed: " + t);
                                         }
@@ -1017,7 +1026,11 @@ public final class GameServerManager {
     /** Push this user's room attributes after a dispatch was served. */
     public static void notifyDispatch(long uid, String requestId, int sex,
                                       String name, int vip, String country) {
-        if (isAlive() && MonitorServer.gameConnected()) {
+        if (isAlive()) {
+            // Push (or queue) the user attributes. Queueing covers the case
+            // where the monitor connection is not up yet (e.g. right after a
+            // Dynarec->interpreter fallback); the monitor flushes the queue
+            // when the GameServer (re)connects.
             MonitorServer.pushUserAttr(uid, requestId, sex, name, vip, country);
         }
     }
