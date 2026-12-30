@@ -667,3 +667,19 @@ port, not a source swap.
   invoke handlers); they keep their source-level `-ENOSYS` handling in the
   syscall table.
 - Rebuilt `libbox64-arm64.so` (asset id `950633343`, 22,419,952 bytes) with the SIGSYS safety net (now converts any SIGSYS to -ENOSYS and logs to sigsys.log).
+
+## 15. UDP port choice on the phone (Dec 30 2026)
+
+- Device log of v0.0.4: the Java bind probe failed with `EADDRINUSE` on every
+  port 31108..31157, including ports nothing held (`/proc/net/udp` was
+  unreadable, so `holders: none`). The old fallback then picked 31108, which an
+  orphan GameServer still held; the server died on bind and the retry on 31109
+  crashed in clone/futex.
+- The probe now tries the wildcard address when the `127.0.0.1` bind fails, and
+  logs both errors and an unreadable `/proc/net/udp` instead of reporting
+  "none". A failed probe no longer means "busy".
+- When the probe fails on all 50 ports, `chooseGamePort()` picks a random port
+  in 40000..59999 instead of 31108. Nothing else on a phone binds there, and an
+  earlier run used a different random port, so an orphan cannot conflict.
+- A bind-failure retry now waits 2.5 s after the kill and is skipped if the old
+  GameServer is still alive in `/proc`.

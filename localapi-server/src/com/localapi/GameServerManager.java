@@ -99,6 +99,9 @@ public final class GameServerManager {
     // them instead of picking the same busy port again.
     private static final java.util.Set<Integer> sBusyPorts =
             java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
+    private static final java.util.Random sRandom = new java.util.Random();
+    private static int sProbeLogs = 0;
+    private static volatile boolean sProcUdpLogged = false;
 
     private GameServerManager() {}
 
@@ -482,7 +485,6 @@ public final class GameServerManager {
 
     /** Pick the first free loopback UDP port at or above GAME_PORT. */
     private static int chooseGamePort() {
-        int probeFails = 0;
         for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
             if (sBusyPorts.contains(p)) {
                 L.i("gs: port " + p + " skipped (previous bind failed)");
@@ -494,34 +496,67 @@ public final class GameServerManager {
                         + udpHolderInfo(p) + ")");
                 continue;
             }
-            java.net.DatagramSocket ds = null;
-            try {
-                ds = new java.net.DatagramSocket(null);
-                // DatagramSocket defaults to SO_REUSEADDR=true on Android, so a
-                // busy UDP port held by an orphaned GameServer still binds and
-                // looks free. Disable it so we only pick a truly free port.
-                ds.setReuseAddress(false);
-                ds.bind(new java.net.InetSocketAddress(
-                        java.net.InetAddress.getByName("127.0.0.1"), p));
-                return p;
-            } catch (Throwable t) {
-                if (probeFails < 3) {
-                    L.i("gs: port " + p + " probe failed: " + t);
-                }
-                probeFails++;
-            } finally {
-                if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
-            }
+            if (probePortFree(p)) return p;
         }
-        // The bind probe can fail on some phones for every port. Still move
-        // away from ports where the GameServer itself failed to bind.
-        for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
-            if (!sBusyPorts.contains(p)) {
-                L.e("gs", "gs: no free UDP port found by probe — using " + p);
-                return p;
-            }
+        // The bind probe fails for every port on some phones (EADDRINUSE even
+        // on a port nothing holds), so it cannot prove a port busy. Do not
+        // fall back to 31108: an orphan GameServer from an earlier run can
+        // still hold it and the new server then dies with a bind error. A
+        // random high port is safe — no other app binds in that range, and an
+        // earlier run used a different random port.
+        int p = randomHighPort();
+        L.e("gs", "gs: UDP port probe failed on all " + 50
+                + " ports — using random high port " + p);
+        return p;
+    }
+
+    /** True when a throw-away socket can bind port p. Some phones reject the
+     *  explicit 127.0.0.1 bind with EADDRINUSE even for a free port, so the
+     *  wildcard address is tried before the port is called busy. */
+    private static boolean probePortFree(int p) {
+        String loop = bindProbeError(p, "127.0.0.1");
+        if (loop == null) return true;
+        String any = bindProbeError(p, null);
+        if (any == null) return true;
+        if (sProbeLogs < 3) {
+            sProbeLogs++;
+            L.i("gs: port " + p + " probe failed: loopback " + loop
+                    + "; wildcard " + any);
         }
-        return GAME_PORT;
+        return false;
+    }
+
+    /** Bind a temporary UDP socket without SO_REUSEADDR (Android defaults it
+     *  on, which makes a busy port look free). Null means the bind worked. */
+    private static String bindProbeError(int p, String host) {
+        java.net.DatagramSocket ds = null;
+        try {
+            ds = new java.net.DatagramSocket(null);
+            ds.setReuseAddress(false);
+            java.net.InetSocketAddress addr = (host == null)
+                    ? new java.net.InetSocketAddress(p)
+                    : new java.net.InetSocketAddress(
+                            java.net.InetAddress.getByName(host), p);
+            ds.bind(addr);
+            return null;
+        } catch (Throwable t) {
+            return String.valueOf(t);
+        } finally {
+            if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Random UDP port in 40000..59999 that is not known busy. */
+    private static int randomHighPort() {
+        for (int i = 0; i < 32; i++) {
+            int p = 40000 + sRandom.nextInt(20000);
+            if (sBusyPorts.contains(p) || udpPortInUse(p)) continue;
+            return p;
+        }
+        for (int p = 40000; p < 60000; p++) {
+            if (!sBusyPorts.contains(p) && !udpPortInUse(p)) return p;
+        }
+        return 40000 + sRandom.nextInt(20000);
     }
 
     /** Kill GameServer / wrapper / box64 processes that this app does not own.
@@ -576,6 +611,11 @@ public final class GameServerManager {
             if (c < '0' || c > '9') return false;
         }
         return true;
+    }
+
+    /** True while /proc/<pid> still exists. */
+    private static boolean processAlive(long pid) {
+        return pid > 0 && new File("/proc/" + pid).exists();
     }
 
     private static String readProcComm(int pid) {
@@ -662,8 +702,13 @@ public final class GameServerManager {
                 int idx = p[1].lastIndexOf(':');
                 if (idx > 0 && p[1].substring(idx + 1).equalsIgnoreCase(hex)) return true;
             }
-        } catch (Throwable ignored) {
-            // /proc/net/udp unavailable: fall back to the bind probe.
+        } catch (Throwable t) {
+            // /proc/net/udp unavailable: fall back to the bind probe. Say so
+            // once — "holders: none" otherwise hides a read error.
+            if (!sProcUdpLogged) {
+                sProcUdpLogged = true;
+                L.i("gs: " + path + " unreadable (" + t + ") — bind probe only");
+            }
         } finally {
             if (r != null) try { r.close(); } catch (Throwable ignored) {}
         }
@@ -769,7 +814,16 @@ public final class GameServerManager {
                     }
                     if (sBindRetries < 3) {
                         sBindRetries++;
-                        try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                        // Let box64 finish tearing down its guest threads. A
+                        // launch during the teardown crashed in clone/futex
+                        // ("The futex facility returned an unexpected error
+                        // code") on a phone, so wait longer and skip the retry
+                        // if the old process is still there.
+                        try { Thread.sleep(2500); } catch (InterruptedException e) { return; }
+                        if (isAlive() || pid() > 0 && processAlive(pid())) {
+                            L.e("gs", "gs: retry skipped — previous GameServer still alive");
+                            return;
+                        }
                         final Context ctx = sContext;
                         if (ctx != null) {
                             L.i("gs: retry " + sBindRetries + "/3 after bind failure");
