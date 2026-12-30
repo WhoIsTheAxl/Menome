@@ -21,8 +21,8 @@ import org.json.JSONObject;
  */
 final class GameCatalog {
 
-    /** 5 = English descriptions + default game icon cover pics. */
-    private static final int CATALOG_VERSION = 5;
+    /** 6 = per-game cover icons from the seed icon pack. */
+    private static final int CATALOG_VERSION = 6;
 
     /** Default cover/logo served by the local API for every catalog game. */
     private static final String DEFAULT_COVER_URL =
@@ -75,6 +75,7 @@ final class GameCatalog {
         // applied to any catalog missing them — fresh seeds AND stores from
         // earlier versions (idempotent, checked per game).
         if (ensureHalls(root)) dirty = true;
+        if (ensureCovers(root)) dirty = true;
         // migration: pre-ScriptSetting catalogs (fake ids/names, engine-1
         // flag wrong) regenerate from the seed; fresh boots without a seed
         // keep their generated catalog. The version marker is ONLY set when
@@ -188,6 +189,42 @@ final class GameCatalog {
         gs.put(g);
         L.i("catalog: premium game 5043 (Mystic Vault) added");
         return true;
+    }
+
+    /**
+     * Idempotent cover-icon pass: when a game's scriptType has an icon file
+     * in the seed icon dir, point gameCoverPic (and the first banner) at the
+     * local streaming URL. Runs every boot so the catalog heals after the
+     * icon seed is copied in. Returns true when anything changed.
+     */
+    private static boolean ensureCovers(JSONObject root) {
+        JSONArray games = root.optJSONArray("games");
+        if (games == null) return false;
+        boolean dirty = false;
+        for (int i = 0; i < games.length(); i++) {
+            JSONObject g = games.optJSONObject(i);
+            if (g == null) continue;
+            String script = g.optString("scriptType", "");
+            String url = script.isEmpty() ? null : GameIcons.iconUrl(script);
+            if (url == null) continue;
+            if (!url.equals(g.optString("gameCoverPic", ""))) {
+                g.put("gameCoverPic", url);
+                dirty = true;
+            }
+            JSONArray banner = g.optJSONArray("bannerPic");
+            if (banner == null) {
+                banner = new JSONArray();
+                banner.put(url);
+                g.put("bannerPic", banner);
+                dirty = true;
+            } else if (banner.length() == 0 || !url.equals(banner.optString(0, ""))) {
+                if (banner.length() == 0) banner.put(url);
+                else banner.put(0, url);
+                dirty = true;
+            }
+        }
+        if (dirty) L.i("catalog: per-game cover icons applied");
+        return dirty;
     }
 
     // ---------------------------------------------------------------- halls
@@ -339,9 +376,11 @@ final class GameCatalog {
             g.put("remark", remark);            // the original display name
             g.put("scriptType", scriptType);    // engine ScriptSetting key
             g.put("mapName", mapName);          // real default map
-            g.put("gameCoverPic", DEFAULT_COVER_URL);
+            String cover = GameIcons.iconUrl(scriptType);
+            if (cover == null) cover = DEFAULT_COVER_URL;
+            g.put("gameCoverPic", cover);
             JSONArray banner = new JSONArray();
-            banner.put(DEFAULT_COVER_URL);
+            banner.put(cover);
             g.put("bannerPic", banner);
             g.put("gameBannerVideoInfos", new JSONArray());
             g.put("gameDetail", title + " — " + englishDetail(name)

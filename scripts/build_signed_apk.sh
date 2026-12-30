@@ -93,6 +93,12 @@ for pair in "skin.json:skins.json" "ScriptSetting.csv:ScriptSetting.csv" "game_i
     echo "WARNING: seed $REPO/$src missing — ${dst} not shipped" >&2
   fi
 done
+# per-game icons (data-only seed dir)
+if [ -d "$REPO/game_icons" ]; then
+  mkdir -p "$SEEDS/game_icons"
+  cp -f "$REPO"/game_icons/* "$SEEDS/game_icons/"
+  echo "seed: game_icons ($(ls "$REPO/game_icons" | wc -l) files)"
+fi
 
 # --- rebuild ---
 echo "== apktool b =="

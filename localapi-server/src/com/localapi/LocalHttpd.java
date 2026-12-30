@@ -196,6 +196,11 @@ public class LocalHttpd extends NanoHTTPD {
                 && uri.equals("/localapi/game_icon.jpg")) {
             return serveGameIcon();
         }
+        // Per-game icons shipped as a seed asset dir.
+        if ("GET".equals(verb) && uri != null
+                && uri.startsWith("/localapi/game_icons/")) {
+            return serveGameIconFile(uri.substring("/localapi/game_icons/".length()));
+        }
 
         // Official map/skin-resource assets (MapAssets/DressRes): the engine
         // and the dress updater download zips/csv/yml from the original CDN
@@ -439,6 +444,31 @@ public class LocalHttpd extends NanoHTTPD {
         } catch (Throwable t) {
             L.e("file serve failed: " + t);
             return respond("{\"code\":0,\"message\":\"file serve failed\"}");
+        }
+    }
+
+    /** GET /localapi/game_icons/<scriptId> — one game's icon bytes. */
+    private Response serveGameIconFile(String token) {
+        try {
+            // token may carry a trailing slash or extension; strip it
+            String key = token;
+            int slash = key.indexOf('/');
+            if (slash >= 0) key = key.substring(0, slash);
+            byte[] data = GameIcons.iconBytes(key);
+            if (data == null) {
+                L.i("GAMEICON miss " + key);
+                return respond("{\"code\":0,\"message\":\"icon not available\"}");
+            }
+            String mime = GameIcons.sniffMime(data);
+            InputStream in = new ByteArrayInputStream(data);
+            Response r = newFixedLengthResponse(Response.Status.OK, mime, in, data.length);
+            r.addHeader("Access-Control-Allow-Origin", "*");
+            r.addHeader("Cache-Control", "max-age=86400");
+            L.i("GAMEICON " + key + " " + data.length + "b " + mime);
+            return r;
+        } catch (Throwable t) {
+            L.e("game icon serve failed: " + t);
+            return respond("{\"code\":0,\"message\":\"icon not available\"}");
         }
     }
 

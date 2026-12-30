@@ -60,6 +60,8 @@ public final class LocalServer {
                 new File(new File(filesDir, "localapi"), "games_seed.csv"));
         copySeedAsset(app, "localapi/game_icon.jpg",
                 new File(new File(filesDir, "localapi"), "game_icon.jpg"));
+        copySeedDir(app, "localapi/game_icons",
+                new File(new File(filesDir, "localapi"), "game_icons"));
         MapAssets.setContext(app);
         MonitorServer.setSharedDir(new File(filesDir, "localapi/gs-attrs"));
         start(filesDir, PORT);
@@ -119,6 +121,36 @@ public final class LocalServer {
                     + " (" + dst.length() + " bytes)");
         } catch (Throwable t) {
             L.e("seed asset " + asset + " unavailable: " + t);
+        }
+    }
+
+    /**
+     * Copy every file in an APK asset directory into dstDir (refresh when
+     * the asset size changes). Best effort: a missing dir only means the
+     * feature stays on its fallback path.
+     */
+    private static void copySeedDir(Context app, String assetDir, File dstDir) {
+        try {
+            String[] names = app.getAssets().list(assetDir);
+            if (names == null || names.length == 0) {
+                L.i("seed dir " + assetDir + " empty or missing");
+                return;
+            }
+            dstDir.mkdirs();
+            for (String name : names) {
+                // AssetManager.list returns files and subdirs; skip subdirs.
+                if (name == null || name.isEmpty()) continue;
+                try {
+                    java.io.InputStream probe = app.getAssets().open(assetDir + "/" + name);
+                    probe.close();
+                } catch (Throwable t) {
+                    continue; // likely a subdirectory
+                }
+                copySeedAsset(app, assetDir + "/" + name,
+                        new File(dstDir, name));
+            }
+        } catch (Throwable t) {
+            L.e("seed dir " + assetDir + " unavailable: " + t);
         }
     }
 
@@ -212,6 +244,7 @@ public final class LocalServer {
         try {
             L.i("boot: starting local api on 127.0.0.1:" + port + tag);
             StateStore store = new StateStore(filesDir);
+            GameIcons.ensure(store);     // per-game icon files from seed asset dir (before catalog)
             GameCatalog.ensure(store);   // generate catalog once, then it's plain state
             GameCatalog.drift(store);    // evolve online counts across boots
             Skins.ensure(store);         // real skin catalog + icon-pack thread
