@@ -482,10 +482,18 @@ public final class GameServerManager {
 
     /** Pick the first free loopback UDP port at or above GAME_PORT. */
     private static int chooseGamePort() {
+        int probeFails = 0;
         for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
-            if (sBusyPorts.contains(p)) continue;
+            if (sBusyPorts.contains(p)) {
+                L.i("gs: port " + p + " skipped (previous bind failed)");
+                continue;
+            }
             // Authoritative check: the kernel's own UDP socket table.
-            if (udpPortInUse(p)) continue;
+            if (udpPortInUse(p)) {
+                L.i("gs: port " + p + " skipped (kernel UDP table: "
+                        + udpHolderInfo(p) + ")");
+                continue;
+            }
             java.net.DatagramSocket ds = null;
             try {
                 ds = new java.net.DatagramSocket(null);
@@ -496,10 +504,21 @@ public final class GameServerManager {
                 ds.bind(new java.net.InetSocketAddress(
                         java.net.InetAddress.getByName("127.0.0.1"), p));
                 return p;
-            } catch (Throwable ignored) {
-                // port in use: try the next one
+            } catch (Throwable t) {
+                if (probeFails < 3) {
+                    L.i("gs: port " + p + " probe failed: " + t);
+                }
+                probeFails++;
             } finally {
                 if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
+            }
+        }
+        // The bind probe can fail on some phones for every port. Still move
+        // away from ports where the GameServer itself failed to bind.
+        for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
+            if (!sBusyPorts.contains(p)) {
+                L.e("gs", "gs: no free UDP port found by probe — using " + p);
+                return p;
             }
         }
         return GAME_PORT;
@@ -522,14 +541,16 @@ public final class GameServerManager {
             try { pid = Integer.parseInt(name); } catch (Throwable t) { continue; }
             if (pid == self) continue;
             String cmd = readProcCmdline(pid);
-            if (cmd.isEmpty()) continue;
-            // box64 rewrites argv in place after it loads the guest, so a
-            // live GameServer's /proc cmdline is "GameServer {json}" with no
+            String comm = readProcComm(pid);
+            // box64 forks a child process after it loads the guest, so a live
+            // GameServer's /proc cmdline is "GameServer {json}" with no
             // bundle path in it. Match that form too, or an orphan holding
-            // the UDP port is never found.
-            boolean match = cmd.contains("gameserver-bundle/GameServer")
+            // the UDP port is never found. /proc/<pid>/comm keeps the name
+            // set by box64 (prctl PR_SET_NAME).
+            boolean match = "GameServer".equals(comm)
+                    || cmd.contains("gameserver-bundle/GameServer")
                     || (cmd.contains("libbox64.so") && cmd.contains("gameserver-bundle"))
-                    || (cmd.startsWith("GameServer ") && cmd.contains("\"monitoraddr\""));
+                    || (cmd.contains("GameServer") && cmd.contains("\"monitoraddr\""));
             if (!match) continue;
             L.i("gs: killing orphan GameServer pid=" + pid);
             try {
@@ -555,6 +576,51 @@ public final class GameServerManager {
             if (c < '0' || c > '9') return false;
         }
         return true;
+    }
+
+    private static String readProcComm(int pid) {
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream("/proc/" + pid + "/comm");
+            byte[] buf = new byte[64];
+            int n = in.read(buf);
+            if (n <= 0) return "";
+            return new String(buf, 0, n, "UTF-8").trim();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Raw /proc/net/udp line(s) that hold this port, or "none". */
+    private static String udpHolderInfo(int port) {
+        String a = procUdpLine("/proc/net/udp", port);
+        String b = procUdpLine("/proc/net/udp6", port);
+        if (a == null && b == null) return "none";
+        return (a == null ? "" : a) + (b == null ? "" : (a == null ? "" : " | ") + b);
+    }
+
+    private static String procUdpLine(String path, int port) {
+        java.io.BufferedReader r = null;
+        try {
+            r = new java.io.BufferedReader(new java.io.FileReader(path));
+            if (r.readLine() == null) return null;
+            String hex = String.format("%04X", port);
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length < 2) continue;
+                int idx = p[1].lastIndexOf(':');
+                if (idx > 0 && p[1].substring(idx + 1).equalsIgnoreCase(hex)) {
+                    return line.trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (r != null) try { r.close(); } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     private static String readProcCmdline(int pid) {
@@ -687,7 +753,8 @@ public final class GameServerManager {
                     final int busy = activePort();
                     sBusyPorts.add(busy);
                     L.e("gs", "gs: bind failed on UDP " + busy
-                            + " (port busy) — killing GameServer");
+                            + " (port busy) — killing GameServer; holders: "
+                            + udpHolderInfo(busy));
                     Process p = sProcess;
                     if (p != null) {
                         try {
