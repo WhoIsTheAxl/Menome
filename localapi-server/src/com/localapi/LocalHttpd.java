@@ -111,6 +111,10 @@ public class LocalHttpd extends NanoHTTPD {
                 gs.put("listening", GameServerManager.isListening());
                 gs.put("listeningMs", GameServerManager.listeningMs());
                 gs.put("box64Mode", GameServerManager.box64Mode());
+                gs.put("box64Dynarec", GameServerManager.box64Dynarec());
+                gs.put("box64NodynaRec", GameServerManager.box64NodynaRec());
+                gs.put("box64DynarecTest", GameServerManager.box64DynarecTest());
+                gs.put("dynarecFallbackUsed", GameServerManager.dynarecFallbackUsed());
                 gs.put("hasExited", GameServerManager.hasExited());
                 gs.put("exitCode", GameServerManager.exitCode());
                 gs.put("exitReason", GameServerManager.exitReason());
@@ -151,6 +155,10 @@ public class LocalHttpd extends NanoHTTPD {
                 out.put("listening", GameServerManager.isListening());
                 out.put("listeningMs", GameServerManager.listeningMs());
                 out.put("box64Mode", GameServerManager.box64Mode());
+                out.put("box64Dynarec", GameServerManager.box64Dynarec());
+                out.put("box64NodynaRec", GameServerManager.box64NodynaRec());
+                out.put("box64DynarecTest", GameServerManager.box64DynarecTest());
+                out.put("dynarecFallbackUsed", GameServerManager.dynarecFallbackUsed());
                 out.put("hasExited", GameServerManager.hasExited());
                 out.put("exitCode", GameServerManager.exitCode());
                 out.put("exitReason", GameServerManager.exitReason());

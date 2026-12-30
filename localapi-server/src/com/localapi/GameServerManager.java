@@ -81,6 +81,22 @@ public final class GameServerManager {
     private static volatile boolean sDyingWithSignal = false;
     private static volatile String sExitReason = "not_started";
     private static volatile String sBox64Mode = "unknown"; // interpreter | dynarec | native
+    // Box64 execution knobs. Read from an optional box64.env file (see
+    // loadBox64Config) so they can be changed on the device without rebuilding.
+    // BOX64_DYNAREC: "1" = JIT (fast, default), "0" = interpreter (slow but
+    //   compatible fallback for SMC/JIT-heavy programs).
+    private static volatile String sBox64Dynarec = "1";
+    // BOX64_NODYNAREC: address range to keep in interpreter mode, e.g.
+    //   "0x7f000000-0x7f100000". Empty = none.
+    private static volatile String sBox64NodynaRec = "";
+    // BOX64_DYNAREC_TEST: "1" compares interpreter and Dynarec results
+    //   instruction by instruction (very slow, debugging only).
+    private static volatile String sBox64DynarecTest = "0";
+    // True if the config file explicitly set BOX64_DYNAREC (user choice);
+    // in that case auto-fallback is disabled so the choice is respected.
+    private static volatile boolean sDynarecUserForced = false;
+    // True once we have fallen back from Dynarec to interpreter after a crash.
+    private static volatile boolean sDynarecFallbackUsed = false;
     // True once the GameServer's RakNet UDP socket is bound on 127.0.0.1:31108.
     // Under Box64 this can take 25 s or more (longer on slow phones), while
     // the client only retries a game connection for ~20 s.
@@ -200,6 +216,8 @@ public final class GameServerManager {
                 }
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
+                // Read optional on-device Box64 knobs (box64.env) before launch.
+                loadBox64Config();
                 // Old GameServer processes from an earlier run (app killed or
                 // updated) can still hold the UDP port. Kill them before we
                 // pick a port so the new GameServer can bind.
@@ -308,7 +326,15 @@ public final class GameServerManager {
                 // filter does not allow rseq and kills the process with SIGSYS
                 // (exit 159). Disable rseq registration so glibc never calls it.
                 pb.environment().put("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
-                pb.environment().put("BOX64_DYNAREC", "1");
+                // Box64 execution mode knobs (configurable via box64.env or
+                // auto-fallback after a Dynarec crash).
+                pb.environment().put("BOX64_DYNAREC", sBox64Dynarec);
+                if (!sBox64NodynaRec.isEmpty()) {
+                    pb.environment().put("BOX64_NODYNAREC", sBox64NodynaRec);
+                }
+                if ("1".equals(sBox64DynarecTest)) {
+                    pb.environment().put("BOX64_DYNAREC_TEST", "1");
+                }
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
@@ -331,7 +357,9 @@ public final class GameServerManager {
                 sExitTimeMs = 0;
                 sListening = false;
                 sListeningMs = 0;
-                sBox64Mode = (box64 != null) ? "dynarec" : "native";
+                sBox64Mode = (box64 != null)
+                        ? ("1".equals(sBox64Dynarec) ? "dynarec" : "interpreter")
+                        : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
                 // Java opens the file (it has permission to external storage),
@@ -382,6 +410,38 @@ public final class GameServerManager {
                             reason = "exit_" + code;
                         }
                         sExitReason = reason;
+                        // Auto-fallback: if a Dynarec launch crashes early, retry
+                        // once in interpreter mode (BOX64_DYNAREC=0). This is the
+                        // compatibility fallback the Box64 docs recommend when a
+                        // Dynarec-only bug (SMC, instruction discrepancy, JIT
+                        // program) is suspected. Skipped when the user explicitly
+                        // chose a mode via box64.env, or after one fallback.
+                        try {
+                            boolean crashExit = (code == 132 || code == 134 || code == 136
+                                    || code == 138 || code == 139);
+                            if (crashExit && runtimeMs < 120000L
+                                    && "dynarec".equals(sBox64Mode)
+                                    && !sDynarecUserForced
+                                    && !sDynarecFallbackUsed) {
+                                sDynarecFallbackUsed = true;
+                                sBox64Dynarec = "0";
+                                L.e("gs", "gs: Dynarec crashed (code=" + code
+                                        + " runtimeMs=" + runtimeMs
+                                        + ") — falling back to interpreter mode once");
+                                final Context ctx = sContext;
+                                if (ctx != null) {
+                                    Thread fb = new Thread(() -> {
+                                        try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
+                                        if (isAlive()) return;
+                                        try { startIfPossible(ctx); } catch (Throwable t) {
+                                            L.e("gs: interpreter fallback launch failed: " + t);
+                                        }
+                                    }, "LocalApiGsFallback");
+                                    fb.setDaemon(true);
+                                    fb.start();
+                                }
+                            }
+                        } catch (Throwable ignored) {}
                         // Copy the exit facts next to the other logs the user
                         // can reach without adb, so a failure on a phone is
                         // visible from the config folder.
@@ -439,6 +499,15 @@ public final class GameServerManager {
         String m = sBox64Mode;
         return (m == null || m.isEmpty()) ? "unknown" : m;
     }
+
+    /** Effective BOX64_DYNAREC value for the most recent launch ("1"/"0"). */
+    public static String box64Dynarec() { return sBox64Dynarec; }
+    /** Effective BOX64_NODYNAREC value (address range) or empty. */
+    public static String box64NodynaRec() { return sBox64NodynaRec; }
+    /** Effective BOX64_DYNAREC_TEST value ("1"/"0"). */
+    public static String box64DynarecTest() { return sBox64DynarecTest; }
+    /** True if an auto-fallback from Dynarec to interpreter has happened. */
+    public static boolean dynarecFallbackUsed() { return sDynarecFallbackUsed; }
 
     /** True once the GameServer process has exited. */
     public static boolean hasExited() {
@@ -784,6 +853,60 @@ public final class GameServerManager {
         } finally {
             if (ds != null) try { ds.close(); } catch (Throwable ignored) {}
         }
+    }
+
+    /**
+     * Read optional Box64 knobs from a small config file on the device so the
+     * execution mode can be changed (Dynarec vs interpreter, NODYNAREC range,
+     * DYNAREC_TEST) without rebuilding the APK. The file is searched in the
+     * log dir (user-reachable) and the bundle dir; the first one found wins.
+     * Format: one KEY=VALUE per line; blank lines and lines starting with '#'
+     * are ignored. Recognised keys: BOX64_DYNAREC, BOX64_NODYNAREC,
+     * BOX64_DYNAREC_TEST. A missing file leaves the built-in defaults.
+     */
+    private static void loadBox64Config() {
+        java.io.File[] candidates = new java.io.File[]{
+                (sLogDir == null) ? null : new java.io.File(sLogDir, "box64.env"),
+                (sBundleDir == null) ? null : new java.io.File(sBundleDir, "box64.env")};
+        for (java.io.File f : candidates) {
+            if (f == null || !f.exists() || !f.canRead()) continue;
+            try {
+                java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.FileReader(f));
+                String line;
+                boolean touchedDynarec = false;
+                while ((line = r.readLine()) != null) {
+                    line = line.trim();
+                    if (line.isEmpty() || line.startsWith("#")) continue;
+                    int eq = line.indexOf('=');
+                    if (eq <= 0) continue;
+                    String key = line.substring(0, eq).trim();
+                    String val = line.substring(eq + 1).trim();
+                    if ("BOX64_DYNAREC".equals(key)) {
+                        if ("0".equals(val) || "1".equals(val)) {
+                            sBox64Dynarec = val;
+                            touchedDynarec = true;
+                        }
+                    } else if ("BOX64_NODYNAREC".equals(key)) {
+                        sBox64NodynaRec = val;
+                    } else if ("BOX64_DYNAREC_TEST".equals(key)) {
+                        if ("0".equals(val) || "1".equals(val)) sBox64DynarecTest = val;
+                    }
+                }
+                r.close();
+                sDynarecUserForced = touchedDynarec;
+                L.i("gs: loaded box64 config from " + f.getAbsolutePath()
+                        + " dynarec=" + sBox64Dynarec
+                        + " nodynaRec=" + (sBox64NodynaRec.isEmpty() ? "(none)" : sBox64NodynaRec)
+                        + " test=" + sBox64DynarecTest
+                        + " userForced=" + sDynarecUserForced);
+                return;
+            } catch (Throwable t) {
+                L.e("gs: box64 config read failed: " + t);
+            }
+        }
+        // No config file: defaults (dynarec on), not user-forced.
+        sDynarecUserForced = false;
     }
 
     private static void startReadinessWatcher(final long launchMs) {

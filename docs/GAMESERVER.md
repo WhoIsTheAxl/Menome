@@ -286,6 +286,23 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - Dynarec enabled (`BOX64_DYNAREC=1`): the AT_SECURE/EH-pool/TCB patches make
     JIT compilation of the emulated GameServer safe; interpreter mode was too
     slow to answer the client's login within its 15 s timeout.
+  - Dynarec is not guaranteed to match the interpreter for every program. Three
+    known risk classes: self-modifying code (SMC), instruction-implementation
+    differences, and programs with JIT/special memory protection (NaCl,
+    obfuscated code). Prepare for them as follows:
+    - On-device override: create `box64.env` in the log dir
+      (`/storage/emulated/0/SandBoxOL/BlockMan/config/box64.env`) with lines
+      `BOX64_DYNAREC=0` (interpreter fallback), `BOX64_NODYNAREC=0x..-0x..`
+      (disable JIT for one address range) or `BOX64_DYNAREC_TEST=1`
+      (compare interpreter and JIT per instruction, very slow). Missing file
+      keeps the defaults (dynarec on).
+    - Auto-fallback: if a Dynarec launch crashes (SIGILL/SIGSEGV/SIGABRT/
+      SIGBUS/SIGFPE) within the first 120 s and no `box64.env` forced a mode,
+      the app relaunches once in interpreter mode and records
+      `dynarecFallbackUsed=true` (see diagnostics `gameServer`).
+    - Diagnostics: `/localapi/diagnostics/metrics` and `.../gs` report
+      `box64Dynarec`, `box64NodynaRec`, `box64DynarecTest` and
+      `dynarecFallbackUsed`.
   - `GameServerManager.isAlive()` returns false after box64 "dying with the signal";
     the pump marks the process dead and destroys it.
 - Verified in CI (run 51932131719, commit f464a30): `gs.json` shows
