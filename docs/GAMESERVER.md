@@ -283,8 +283,9 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   - `GameServerManager` forces `GLIBCXX_TUNABLES="glibcxx.eh_pool.obj_count=0"`
     so libstdc++.so.6 disables the emergency EH pool (plain malloc path), which
     avoids the SIGSEGV in pool init on real devices.
-  - Interpreter mode only (`BOX64_DYNAREC=0`): dynarec mis-translates libstdc++
-    exception handling.
+  - Dynarec enabled (`BOX64_DYNAREC=1`): the AT_SECURE/EH-pool/TCB patches make
+    JIT compilation of the emulated GameServer safe; interpreter mode was too
+    slow to answer the client's login within its 15 s timeout.
   - `GameServerManager.isAlive()` returns false after box64 "dying with the signal";
     the pump marks the process dead and destroys it.
 - Verified in CI (run 51932131719, commit f464a30): `gs.json` shows

@@ -69,13 +69,11 @@ public final class GameServerManager {
     private static File sLogDir;
     private static boolean sAttempted;
     private static volatile Context sContext;
-    // Dynarec (BOX64_DYNAREC=1) was observed to SIGSEGV (exit 139) early in
-    // the emulated GameServer, with SHOWSEGV pointing at libstdc++/eh_pool
-    // (glibcxx exception handling). A successful interpreter-mode
-    // (BOX64_DYNAREC=0) run of the same bundle proves the binary and bundle
-    // are sound, so the crash is translation-related, not a runtime/bundle
-    // issue. Run in interpreter mode only — it is slower but stable, and
-    // avoids the 20 s crash-and-retry delay.
+    // Dynarec is enabled (BOX64_DYNAREC=1). The box64 patches (AT_SECURE=0,
+    // EH pool disabled via GLIBCXX_TUNABLES, TCB/multiple_threads copies,
+    // socket syscall numbers, glibc TCB size) make the emulated GameServer's
+    // C++ exception handling safe to JIT-compile. Interpreter mode was too
+    // slow to answer the client's login within its 15 s timeout.
     private static volatile long sLaunchTimeMs;
     private static volatile long sExitTimeMs;
     private static volatile int sExitCode = 0;
@@ -84,8 +82,8 @@ public final class GameServerManager {
     private static volatile String sExitReason = "not_started";
     private static volatile String sBox64Mode = "unknown"; // interpreter | dynarec | native
     // True once the GameServer's RakNet UDP socket is bound on 127.0.0.1:31108.
-    // Under the Box64 interpreter this can take 25 s or more (longer on slow
-    // phones), while the client only retries a game connection for ~20 s.
+    // Under Box64 this can take 25 s or more (longer on slow phones), while
+    // the client only retries a game connection for ~20 s.
     private static volatile boolean sListening = false;
     private static volatile long sListeningMs = 0;
     // Port the GameServer was launched on. 31108 is the default, but if it
@@ -297,23 +295,20 @@ public final class GameServerManager {
                 // Prevent any system box64 rc file from overriding our env (e.g.
                 // BOX64_TRACE_FILE) on Redroid.
                 pb.environment().put("BOX64_ENVFILE", "/dev/null");
-                // Interpreter mode only: dynarec mis-translates the emulated
-                // GameServer's C++ exception handling (see SHOWSEGV dump). The
-                // bundle is verified sound by a successful interpreter run.
-                // libstdc++.so.6 builds an emergency EH pool at startup. Under
-                // box64 its pool init dereferences an unmapped address
-                // (AT_SECURE left secure_getenv returning NULL, so the tunable
-                // could not be read and the default pool stayed enabled). Force
-                // obj_count=0 to disable the pool entirely (plain malloc path),
-                // and box64 is patched to report AT_SECURE=0 so secure_getenv
-                // reads this value.
+                // Dynarec mode: the box64 patches (AT_SECURE=0, EH pool
+                // disabled, TCB/multiple_threads copies, socket syscall
+                // numbers) make the emulated GameServer's C++ exception
+                // handling safe to JIT-compile. Interpreter mode was too slow
+                // to answer the client's login within its 15 s timeout, so run
+                // with the dynarec enabled. libstdc++.so.6's emergency EH pool
+                // stays disabled (plain malloc path) via the tunable below.
                 pb.environment().put("GLIBCXX_TUNABLES", "glibcxx.eh_pool.obj_count=0");
                 // glibc 2.34+ registers the rseq (restartable sequences) syscall
                 // at startup/thread creation. Android 10's (EMUI 10.1) seccomp
                 // filter does not allow rseq and kills the process with SIGSYS
                 // (exit 159). Disable rseq registration so glibc never calls it.
                 pb.environment().put("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
-                pb.environment().put("BOX64_DYNAREC", "0");
+                pb.environment().put("BOX64_DYNAREC", "1");
                 pb.environment().put("BOX64_SHOWSEGV", "1");
                 pb.environment().put("BOX64_SHOWBT", "1");
                 pb.environment().put("BOX64_NOSIGSEGV", "1");
@@ -336,7 +331,7 @@ public final class GameServerManager {
                 sExitTimeMs = 0;
                 sListening = false;
                 sListeningMs = 0;
-                sBox64Mode = (box64 != null) ? "interpreter" : "native";
+                sBox64Mode = (box64 != null) ? "dynarec" : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
                 // Java opens the file (it has permission to external storage),
