@@ -36,6 +36,11 @@ public final class MonitorServer {
     private static final java.util.List<String> sPendingAttrs =
             new java.util.ArrayList<String>();
     private static Thread sAcceptThread;
+    // Shared directory (in the app's files dir) used to pass user-attr payloads
+    // between app processes. The HTTP-serving process and the monitor-owning
+    // process may be different, so attrs are written here by any process and
+    // drained by the process that owns the monitor connection.
+    private static volatile java.io.File sSharedDir;
 
     private MonitorServer() {}
 
@@ -47,6 +52,13 @@ public final class MonitorServer {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    public static void setSharedDir(java.io.File dir) {
+        if (dir == null) return;
+        try { dir.mkdirs(); } catch (Throwable ignored) {}
+        sSharedDir = dir;
+        L.i("monitor: shared attr dir = " + dir.getAbsolutePath());
     }
 
     public static boolean start() {
@@ -70,6 +82,15 @@ public final class MonitorServer {
             t.setDaemon(true);
             t.start();
             sAcceptThread = t;
+            // Drain shared attr files written by other app processes.
+            Thread pt = new Thread(() -> {
+                while (sListener != null && !sListener.isClosed()) {
+                    try { drainPendingAttrFiles(); flushPendingAttrs(); } catch (Throwable ignored) {}
+                    try { Thread.sleep(150); } catch (InterruptedException ie) { return; }
+                }
+            }, "LocalApiMonitorAttrs");
+            pt.setDaemon(true);
+            pt.start();
             return true;
         }
     }
@@ -131,6 +152,7 @@ public final class MonitorServer {
                     }
                     registered = true;
                     L.i("monitor: game connection registered " + sock.getRemoteSocketAddress());
+                    try { drainPendingAttrFiles(); flushPendingAttrs(); } catch (Throwable ignored) {}
                 }
                 onGameFrame(type, json);
             }
@@ -252,6 +274,74 @@ public final class MonitorServer {
         }
     }
 
+    private static long sAttrSeq = 0;
+
+    private static String readTextFile(java.io.File f) throws IOException {
+        byte[] buf = new byte[(int) f.length()];
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        int n = 0;
+        try {
+            while (n < buf.length) {
+                int r = in.read(buf, n, buf.length - n);
+                if (r < 0) break;
+                n += r;
+            }
+        } finally { in.close(); }
+        return new String(buf, 0, n, "UTF-8");
+    }
+
+    private static boolean sendAttrPayload(String payload) {
+        java.util.List<DataOutputStream> outs;
+        synchronized (LOCK) {
+            outs = new java.util.ArrayList<DataOutputStream>(sOuts);
+        }
+        if (outs.isEmpty()) return false;
+        boolean ok = false;
+        java.util.List<DataOutputStream> dead = new java.util.ArrayList<DataOutputStream>();
+        byte[] p;
+        try { p = payload.getBytes("UTF-8"); } catch (Throwable t) { return false; }
+        for (DataOutputStream out : outs) {
+            try {
+                synchronized (LOCK) {
+                    out.writeInt(p.length + 4);
+                    out.writeInt(R2G_USER_ATTR);
+                    out.write(p);
+                    out.flush();
+                }
+                ok = true;
+            } catch (Throwable t) {
+                L.e("monitor send attr failed: " + t);
+                dead.add(out);
+            }
+        }
+        if (!dead.isEmpty()) {
+            synchronized (LOCK) { sOuts.removeAll(dead); }
+        }
+        return ok;
+    }
+
+    private static void drainPendingAttrFiles() {
+        java.io.File dir = sSharedDir;
+        if (dir == null || !dir.isDirectory()) return;
+        java.io.File[] files = dir.listFiles();
+        if (files == null || files.length == 0) return;
+        java.util.Arrays.sort(files, new java.util.Comparator<java.io.File>() {
+            @Override public int compare(java.io.File a, java.io.File b) {
+                return a.getName().compareTo(b.getName());
+            }
+        });
+        for (java.io.File f : files) {
+            String name = f.getName();
+            if (!name.startsWith("attr-") || !name.endsWith(".json")) continue;
+            String payload;
+            try { payload = readTextFile(f); } catch (Throwable t) { continue; }
+            if (payload == null || payload.isEmpty()) { f.delete(); continue; }
+            if (!sendAttrPayload(payload)) return; // no live connection; keep for later
+            f.delete();
+            L.i("monitor: pushed user attr from shared file " + name);
+        }
+    }
+
     public static void pushUserAttr(long uid, String requestId, int sex,
                                     String name, int vip, String country) {
         try {
@@ -298,6 +388,30 @@ public final class MonitorServer {
             if (delivered) {
                 L.i("monitor: pushed user attr uid=" + uid + " reqId=" + requestId);
             } else {
+                java.io.File dir = sSharedDir;
+                if (dir != null) {
+                    try {
+                        dir.mkdirs();
+                        String fileName = "attr-" + String.format("%013d", System.currentTimeMillis())
+                                + "-" + (sAttrSeq++) + ".json";
+                        java.io.File tmp = new java.io.File(dir, fileName + ".tmp");
+                        java.io.File dst = new java.io.File(dir, fileName);
+                        java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp);
+                        fo.write(payload.getBytes("UTF-8"));
+                        fo.close();
+                        if (!tmp.renameTo(dst)) {
+                            java.io.FileOutputStream fo2 = new java.io.FileOutputStream(dst);
+                            fo2.write(payload.getBytes("UTF-8"));
+                            fo2.close();
+                            tmp.delete();
+                        }
+                        L.i("monitor: queueing user attr uid=" + uid + " reqId=" + requestId
+                                + " to shared dir (monitor owned by another process)");
+                        return;
+                    } catch (Throwable t) {
+                        L.e("monitor: shared attr write failed: " + t);
+                    }
+                }
                 L.i("monitor: queueing user attr uid=" + uid + " reqId=" + requestId
                         + " (no live game connection)");
                 synchronized (LOCK) { sPendingAttrs.add(payload); }

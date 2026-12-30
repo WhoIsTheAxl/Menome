@@ -61,6 +61,7 @@ public final class LocalServer {
         copySeedAsset(app, "localapi/game_icon.jpg",
                 new File(new File(filesDir, "localapi"), "game_icon.jpg"));
         MapAssets.setContext(app);
+        MonitorServer.setSharedDir(new File(filesDir, "localapi/gs-attrs"));
         start(filesDir, PORT);
         // Gameplay server (engine 10068) — stage the runtime bundle, bring up
         // the room-monitor stand-in, then launch the binary. All best-effort:
