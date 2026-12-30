@@ -12,54 +12,33 @@ import org.json.JSONObject;
 
 /**
  * Loopback stand-in for the production ROOM MONITOR service.
- *
- * The real GameServer is spawned by the deployer and talks to a monitor over
- * TCP with a tiny framed-JSON protocol (framing: [i32 len][i32 type][json],
- * where len = 4 + payload size). Message ids (from dev/server/src/Network/
- * RoomClient.cpp):
- *
- *   G2R_CONNECT 1, G2R_DISCONNECT 3, G2R_HEARTBEAT 4, G2R_GAME_STATUS 150,
- *   G2R_USER_IN 151, G2R_USER_OUT 152, G2R_SYNC_USERS 155,
- *   G2R_USER_MANOR_SOLD 156, G2R_REPORT_FRAME_TIME 161
- *   R2G_CONNECT_REPLY 2, R2G_USER_ATTR 154, R2G_USER_MANOR_RELEASE 157,
- *   R2G_BROADCAST_MESSAGE 158, R2G_SELECTABLE_ACTION_INFO 159,
- *   R2G_KICK_USER_OUT 160
- *
- * Local lifecycle: the GameServer connects at boot and sends G2R_CONNECT;
- * we answer R2G_CONNECT_REPLY. When the client's engine asks the localapi
- * for a dispatch, the dispatch handler calls pushUserAttr(...) with the SAME
- * requestId the client received — that satisfies the login gate in
- * C2SInitPacketHandles (attrInfo.requestId == m_dispatchRequestId).
  */
 public final class MonitorServer {
     public static final int PORT = 18081;
 
-    // G2R (game server -> room/monitor)
     private static final int G2R_CONNECT = 1;
     private static final int G2R_HEARTBEAT = 4;
     private static final int G2R_GAME_STATUS = 150;
     private static final int G2R_USER_IN = 151;
     private static final int G2R_USER_OUT = 152;
-    // R2G (room/monitor -> game server)
     private static final int R2G_CONNECT_REPLY = 2;
     private static final int R2G_USER_ATTR = 154;
 
     private static final Object LOCK = new Object();
     private static ServerSocket sListener;
-    // Support multiple concurrent game-server connections so a new accept
-    // does not clobber an existing one (which caused connection flapping and
-    // lost user-attr pushes). Attrs are pushed to every connected game.
+    // Support multiple concurrent game-server connections. Sockets are only
+    // registered once they send a real frame (probes that connect and close
+    // immediately never enter sOuts), so monitor pushes are not poisoned by
+    // sibling-process probe() connections.
     private static final java.util.Set<Socket> sGames = new java.util.HashSet<Socket>();
     private static final java.util.List<DataOutputStream> sOuts =
             new java.util.ArrayList<DataOutputStream>();
     private static final java.util.List<String> sPendingAttrs =
             new java.util.ArrayList<String>();
     private static Thread sAcceptThread;
-    private static Thread sReadThread;
 
     private MonitorServer() {}
 
-    /** Probe whether a monitor is already serving on the loopback port. */
     public static boolean probe() {
         try (java.net.Socket s = new java.net.Socket()) {
             s.connect(new java.net.InetSocketAddress(
@@ -70,8 +49,6 @@ public final class MonitorServer {
         }
     }
 
-    /** Bind + accept loop. Idempotent; failures are logged, never fatal.
-     *  Returns true only if this process owns the monitor listener. */
     public static boolean start() {
         synchronized (LOCK) {
             if (sListener != null && !sListener.isClosed()) return true;
@@ -81,8 +58,6 @@ public final class MonitorServer {
             }
             try {
                 sListener = new ServerSocket();
-                // Bind IPv4 explicitly: GameServer connects to 127.0.0.1:18081
-                // (InetAddress.getLoopbackAddress() can return IPv6 ::1).
                 sListener.bind(new InetSocketAddress(
                         InetAddress.getByName("127.0.0.1"), PORT), 2);
                 L.i("monitor: listening on 127.0.0.1:" + PORT);
@@ -99,7 +74,6 @@ public final class MonitorServer {
         }
     }
 
-    /** True if this process owns the monitor listener. */
     public static boolean isOwned() {
         synchronized (LOCK) {
             return sListener != null && !sListener.isClosed();
@@ -120,13 +94,8 @@ public final class MonitorServer {
             try {
                 Socket s = sListener.accept();
                 L.i("monitor: game server connected from " + s.getRemoteSocketAddress());
-                DataOutputStream out;
-                synchronized (LOCK) {
-                    sGames.add(s);
-                    out = new DataOutputStream(new java.io.BufferedOutputStream(
-                            s.getOutputStream()));
-                    sOuts.add(out);
-                }
+                DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(
+                        s.getOutputStream()));
                 final Socket sock = s;
                 final DataOutputStream sout = out;
                 Thread r = new Thread(() -> readLoop(sock, sout), "LocalApiMonitorRead");
@@ -141,6 +110,7 @@ public final class MonitorServer {
     }
 
     private static void readLoop(Socket sock, DataOutputStream sout) {
+        boolean registered = false;
         try {
             DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(
                     sock.getInputStream()));
@@ -154,13 +124,23 @@ public final class MonitorServer {
                 String json = payload > 0 ? new String(data, "UTF-8") : "";
                 L.d("monitor", "frame in type=" + type + " len=" + len
                         + " payload=" + payload + " hex=" + hexPrefix(data, 48));
+                if (!registered) {
+                    synchronized (LOCK) {
+                        sGames.add(sock);
+                        if (!sOuts.contains(sout)) sOuts.add(sout);
+                    }
+                    registered = true;
+                    L.i("monitor: game connection registered " + sock.getRemoteSocketAddress());
+                }
                 onGameFrame(type, json);
             }
         } catch (Throwable t) {
             L.i("monitor: game connection closed (" + t + ")");
-            synchronized (LOCK) {
-                sGames.remove(sock);
-                sOuts.remove(sout);
+            if (registered) {
+                synchronized (LOCK) {
+                    sGames.remove(sock);
+                    sOuts.remove(sout);
+                }
             }
             try { sock.close(); } catch (IOException ignored) {}
         }
@@ -174,7 +154,7 @@ public final class MonitorServer {
                 flushPendingAttrs();
                 break;
             case G2R_HEARTBEAT:
-                break; // steady state, too noisy to log
+                break;
             case G2R_GAME_STATUS:
             case G2R_USER_IN:
             case G2R_USER_OUT:
@@ -184,6 +164,9 @@ public final class MonitorServer {
                 L.i("monitor: g2r type=" + type + " " + abbreviate(json));
                 break;
         }
+        // Flush any queued attrs on every frame so a late push is delivered
+        // even if the GameServer never sends another G2R_CONNECT.
+        if (!sPendingAttrs.isEmpty()) flushPendingAttrs();
     }
 
     private static String hexPrefix(byte[] data, int max) {
@@ -215,6 +198,7 @@ public final class MonitorServer {
         byte[] payload;
         try { payload = json.getBytes("UTF-8"); }
         catch (Throwable t) { L.e("monitor send encode failed: " + t); return; }
+        java.util.List<DataOutputStream> dead = new java.util.ArrayList<DataOutputStream>();
         for (DataOutputStream out : outs) {
             try {
                 synchronized (LOCK) {
@@ -225,13 +209,16 @@ public final class MonitorServer {
                 }
             } catch (Throwable t) {
                 L.e("monitor send type " + type + " failed: " + t);
+                dead.add(out);
             }
+        }
+        if (!dead.isEmpty()) {
+            synchronized (LOCK) { sOuts.removeAll(dead); }
         }
         L.d("monitor", "frame out type=" + type + " payload=" + payload.length
                 + " hex=" + hexPrefix(payload, 48));
     }
 
-    /** Flush any queued user-attr payloads to the current game connection. */
     private static void flushPendingAttrs() {
         java.util.List<DataOutputStream> outs;
         synchronized (LOCK) {
@@ -244,6 +231,7 @@ public final class MonitorServer {
             sPendingAttrs.clear();
             for (String payload : copy) {
                 boolean ok = true;
+                java.util.List<DataOutputStream> dead = new java.util.ArrayList<DataOutputStream>();
                 for (DataOutputStream out : outs) {
                     try {
                         byte[] p = payload.getBytes("UTF-8");
@@ -254,19 +242,16 @@ public final class MonitorServer {
                     } catch (Throwable t) {
                         L.e("monitor flushPendingAttrs failed: " + t);
                         ok = false;
+                        dead.add(out);
                     }
                 }
+                if (!dead.isEmpty()) sOuts.removeAll(dead);
                 if (ok) L.i("monitor: flushed queued user attr");
-                else { synchronized (LOCK) { sPendingAttrs.add(payload); } break; }
+                else { sPendingAttrs.add(payload); break; }
             }
         }
     }
 
-    /**
-     * Push the user attributes the game server needs before it accepts the
-     * player's login (RoomClient::_parseUserAttr requires reqId/id/clz/team/
-     * rid/sex/vip; skin is optional — the server falls back to defaults).
-     */
     public static void pushUserAttr(long uid, String requestId, int sex,
                                     String name, int vip, String country) {
         try {
@@ -280,18 +265,17 @@ public final class MonitorServer {
             o.put("vip", vip);
             if (name != null && !name.isEmpty()) o.put("name", name);
             if (country != null && !country.isEmpty()) o.put("country", country);
-            // skin: server-side defaults kick in for zero/absent parts; a
-            // neutral skin_color avoids a fully transparent model.
             JSONObject skin = new JSONObject();
             skin.put("skin_color", "255-225-195-255");
             o.put("skin", skin);
-            String payload = o.toString();
+            final String payload = o.toString();
             java.util.List<DataOutputStream> outs;
             synchronized (LOCK) {
                 outs = new java.util.ArrayList<DataOutputStream>(sOuts);
             }
+            boolean delivered = false;
+            java.util.List<DataOutputStream> dead = new java.util.ArrayList<DataOutputStream>();
             if (!outs.isEmpty()) {
-                boolean ok = true;
                 for (DataOutputStream out : outs) {
                     try {
                         byte[] p = payload.getBytes("UTF-8");
@@ -301,17 +285,36 @@ public final class MonitorServer {
                             out.write(p);
                             out.flush();
                         }
+                        delivered = true;
                     } catch (Throwable t) {
                         L.e("monitor pushUserAttr send failed: " + t);
-                        ok = false;
+                        dead.add(out);
                     }
                 }
-                if (ok) L.i("monitor: pushed user attr uid=" + uid + " reqId=" + requestId);
-                else sPendingAttrs.add(payload);
+            }
+            if (!dead.isEmpty()) {
+                synchronized (LOCK) { sOuts.removeAll(dead); }
+            }
+            if (delivered) {
+                L.i("monitor: pushed user attr uid=" + uid + " reqId=" + requestId);
             } else {
                 L.i("monitor: queueing user attr uid=" + uid + " reqId=" + requestId
-                        + " (no game connection yet)");
+                        + " (no live game connection)");
                 synchronized (LOCK) { sPendingAttrs.add(payload); }
+                Thread rt = new Thread(() -> {
+                    for (int i = 0; i < 60; i++) {
+                        try { Thread.sleep(500); } catch (InterruptedException ie) { return; }
+                        boolean hasConn = false;
+                        synchronized (LOCK) { hasConn = !sOuts.isEmpty(); }
+                        if (!hasConn) continue;
+                        flushPendingAttrs();
+                        boolean empty;
+                        synchronized (LOCK) { empty = sPendingAttrs.isEmpty(); }
+                        if (empty) return;
+                    }
+                }, "LocalApiMonitorRetry");
+                rt.setDaemon(true);
+                rt.start();
             }
         } catch (Throwable t) {
             L.e("monitor pushUserAttr failed: " + t);

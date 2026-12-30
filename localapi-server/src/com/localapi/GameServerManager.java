@@ -1026,13 +1026,15 @@ public final class GameServerManager {
     /** Push this user's room attributes after a dispatch was served. */
     public static void notifyDispatch(long uid, String requestId, int sex,
                                       String name, int vip, String country) {
-        if (isAlive()) {
-            // Push (or queue) the user attributes. Queueing covers the case
-            // where the monitor connection is not up yet (e.g. right after a
-            // Dynarec->interpreter fallback); the monitor flushes the queue
-            // when the GameServer (re)connects.
-            MonitorServer.pushUserAttr(uid, requestId, sex, name, vip, country);
-        }
+        // Always push (or queue) the user attributes. Queueing covers the case
+        // where the monitor connection is not up yet (e.g. right after a
+        // Dynarec->interpreter fallback); the monitor flushes the queue when
+        // the GameServer (re)connects, and retries in the background. Do not
+        // gate on isAlive(): the process reference can be stale after a
+        // fallback, which previously dropped the attr and broke login.
+        L.i("gs: notifyDispatch uid=" + uid + " reqId=" + requestId
+                + " alive=" + isAlive());
+        MonitorServer.pushUserAttr(uid, requestId, sex, name, vip, country);
     }
 
     // ------------------------------------------------------------------
