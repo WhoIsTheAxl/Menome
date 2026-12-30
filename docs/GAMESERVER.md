@@ -637,6 +637,21 @@ port, not a source swap.
 - Rebuilt `libbox64-arm64.so` (22,419,056 bytes); uploaded as asset id
   `950411129` (updated 2026-12-27).
 
+## 14a. New-thread `multiple_threads` flag (Dec 30 2026)
+
+- `clone_fn_syscall` now copies the guest TCB header fields `multiple_threads`
+  (0x18) and `gscope_flag` (0x1c) into each new thread's box64 TLS block, next
+  to self (0x10), stack guard (0x28) and pointer guard (0x30).
+- Before this, every new thread read `%fs:0x18 == 0`, so glibc's
+  `SINGLE_THREAD_P` was true for it. Malloc's arena/fastbin atomic helpers then
+  skipped the LOCK prefix of their cmpxchg and raced with the main thread. On the
+  phone this corrupted the emulated heap: `gs-stdout.log` showed
+  `malloc(): unaligned fastbin chunk detected`, followed by SIGABRT/SIGSEGV and
+  `gs-exit.log` `code=139 reason=sigsegv ... mode=interpreter`.
+- Rebuilt `libbox64-arm64.so` (23,149,384 bytes, sha256
+  `818e776f7c4cd34378afcc11099331008b61bc40bafe1d8824adb39e256ffca9`) and
+  replaced it in the `menome-assets` release.
+
 ## 14. SIGSYS safety net (HarmonyOS seccomp)
 
 - HarmonyOS seccomp blocks syscalls with `SIGSYS` (`SECCOMP_RET_TRAP`), not
