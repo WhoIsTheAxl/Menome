@@ -95,6 +95,10 @@ public final class GameServerManager {
     private static volatile boolean sPortChosen = false;
     private static volatile File sGsStdout;
     private static volatile int sBindRetries = 0;
+    // Ports where the GameServer's own bind failed (EADDRINUSE). Retries skip
+    // them instead of picking the same busy port again.
+    private static final java.util.Set<Integer> sBusyPorts =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
 
     private GameServerManager() {}
 
@@ -479,6 +483,7 @@ public final class GameServerManager {
     /** Pick the first free loopback UDP port at or above GAME_PORT. */
     private static int chooseGamePort() {
         for (int p = GAME_PORT; p < GAME_PORT + 50; p++) {
+            if (sBusyPorts.contains(p)) continue;
             // Authoritative check: the kernel's own UDP socket table.
             if (udpPortInUse(p)) continue;
             java.net.DatagramSocket ds = null;
@@ -518,8 +523,13 @@ public final class GameServerManager {
             if (pid == self) continue;
             String cmd = readProcCmdline(pid);
             if (cmd.isEmpty()) continue;
+            // box64 rewrites argv in place after it loads the guest, so a
+            // live GameServer's /proc cmdline is "GameServer {json}" with no
+            // bundle path in it. Match that form too, or an orphan holding
+            // the UDP port is never found.
             boolean match = cmd.contains("gameserver-bundle/GameServer")
-                    || (cmd.contains("libbox64.so") && cmd.contains("gameserver-bundle"));
+                    || (cmd.contains("libbox64.so") && cmd.contains("gameserver-bundle"))
+                    || (cmd.startsWith("GameServer ") && cmd.contains("\"monitoraddr\""));
             if (!match) continue;
             L.i("gs: killing orphan GameServer pid=" + pid);
             try {
@@ -674,9 +684,22 @@ public final class GameServerManager {
         Thread t = new Thread(() -> {
             while (!sExited && isAlive()) {
                 if (bindStateFromStdout() == -1) {
-                    L.e("gs", "gs: bind failed on UDP " + activePort()
+                    final int busy = activePort();
+                    sBusyPorts.add(busy);
+                    L.e("gs", "gs: bind failed on UDP " + busy
                             + " (port busy) — killing GameServer");
-                    try { sProcess.destroy(); } catch (Throwable ignored) {}
+                    Process p = sProcess;
+                    if (p != null) {
+                        try {
+                            int op = (int) pid();
+                            if (op > 0) android.os.Process.sendSignal(op, 9);
+                        } catch (Throwable ignored) {}
+                        try { if (p.isAlive()) p.destroy(); } catch (Throwable ignored) {}
+                        long until = System.currentTimeMillis() + 2000;
+                        while (p.isAlive() && System.currentTimeMillis() < until) {
+                            try { Thread.sleep(100); } catch (InterruptedException e) { break; }
+                        }
+                    }
                     if (sBindRetries < 3) {
                         sBindRetries++;
                         try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
@@ -696,6 +719,7 @@ public final class GameServerManager {
                         sListening = true;
                         sListeningMs = dt;
                         sBindRetries = 0;
+                        sBusyPorts.clear();
                         L.gs("gs: listening on 127.0.0.1:" + activePort()
                                 + " after " + dt + " ms");
                         L.counterInc("gs.listening");
