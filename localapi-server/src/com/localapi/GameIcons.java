@@ -23,7 +23,7 @@ final class GameIcons {
 
     /** Point at the on-device icon dir (idempotent). */
     static void ensure(StateStore store) {
-        dir = new File(new File(store.baseDir(), "localapi"), "game_icons");
+        dir = new File(store.baseDir(), "game_icons");
         if (dir.exists() && dir.isDirectory()) {
             String[] fs = dir.list();
             L.i("game icons: " + (fs == null ? 0 : fs.length) + " files in "
