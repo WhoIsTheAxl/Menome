@@ -21,8 +21,8 @@ import org.json.JSONObject;
  */
 final class GameCatalog {
 
-    /** 7 = warmUpResponse game detail for the detail page. */
-    private static final int CATALOG_VERSION = 7;
+    /** 8 = hall/sub-game trimming + distinct mode names. */
+    private static final int CATALOG_VERSION = 8;
 
     /** Default cover/logo served by the local API for every catalog game. */
     private static final String DEFAULT_COVER_URL =
@@ -42,9 +42,39 @@ final class GameCatalog {
      * offer the direct entries.
      */
     private static final String[][] HALLS = {
-            {"g1046", "Bedwars", "g1008"},
-            {"g1042", "Pixel Hall", "g1043,g1044,g1045,g1053"},
+            {"g1046", "Bed Wars Hall", "g1008,g1061,g1062"},
+            {"g1042", "Pixel Gun Hall", "g1043,g1044,g1045,g1053"},
             {"g1058", "Lucky Block Hall", "g1054"},
+            {"g1032", "Gun Battle Hall", "g1033"},
+            {"g1037", "Hide and Seek Hall", "g1038,g1039"},
+            {"g1057", "Tower Defense Hall", "g1056"},
+            {"g1048", "Sky Block", "g1049,g1050"},
+    };
+
+    /**
+     * Sub-mode / area / duplicate script ids that must NOT show on the home
+     * list. They stay reachable through their hall's realPlayGameList (detail
+     * and start still work), and sub-modes get distinct display names below.
+     */
+    private static final String HIDDEN_IDS =
+            "g1008,g1061,g1062,g1033,g1038,g1039,g1043,g1044,g1045,g1053,"
+            + "g1049,g1050,g1054,g1056,g3042,g3043,g3044,g3045";
+
+    /** Distinct names for hidden sub-games (the CSV reuses one name). */
+    private static final String[][] RENAMES = {
+            {"g1043", "Pixel Gun Team"},
+            {"g1044", "Pixel Gun Solo"},
+            {"g1045", "Pixel Gun Duel"},
+            {"g1053", "Pixel Gun Battle Royale"},
+            {"g1061", "Bed Wars Solo"},
+            {"g1062", "Bed Wars Duo"},
+            {"g1038", "Hide and Seek: Hidden"},
+            {"g1039", "Hide and Seek: Chase"},
+            {"g1033", "Gun Strike"},
+            {"g1049", "Sky Block Mining Area"},
+            {"g1050", "Sky Block Event Zone"},
+            {"g1054", "Lucky Block Sky Wars"},
+            {"g1056", "Tower Defense"},
     };
 
     private GameCatalog() {}
@@ -347,15 +377,48 @@ final class GameCatalog {
             for (String[] hall : HALLS) {
                 if (hall[0].equals(script)) isHall = true;
             }
+            boolean hidden = isHidden(script);
+            boolean changed = false;
+            if (g.optBoolean("hidden", false) != hidden) {
+                g.put("hidden", hidden);
+                changed = true;
+            }
+            String renamed = renameFor(script);
+            if (renamed != null && !renamed.equals(g.optString("gameTitle", ""))) {
+                g.put("gameTitle", renamed);
+                g.put("gameName", renamed);
+                changed = true;
+            }
             if (!g.has("isLobby") || (isHall && !g.has("realPlayGameList"))) {
                 applyHallTraits(g, byScript);
-                dirty = true;
+                changed = true;
             }
+            if (changed) dirty = true;
         }
         if (dirty) {
             L.i("catalog: hall traits applied (isLobby + realPlayGameList)");
         }
         return dirty;
+    }
+
+    private static boolean isHidden(String script) {
+        if (script == null || script.isEmpty()) return false;
+        for (String id : HIDDEN_IDS.split(",")) {
+            if (id.equals(script)) return true;
+        }
+        return false;
+    }
+
+    private static String renameFor(String script) {
+        if (script == null) return null;
+        for (String[] r : RENAMES) {
+            if (r[0].equals(script)) return r[1];
+        }
+        return null;
+    }
+
+    private static boolean isVisible(JSONObject g) {
+        return g != null && !g.optBoolean("hidden", false);
     }
 
     // ---------------------------------------------------------- ownership
@@ -741,6 +804,7 @@ final class GameCatalog {
         for (int i = 0; i < gs.length(); i++) {
             JSONObject g = gs.optJSONObject(i);
             if (g == null) continue;
+            if (!isVisible(g)) continue;
             if (ugcOnly && g.optInt("isUgcGame") != 1) continue;
             if (typeId > 0 && g.optLong("typeId") != typeId) continue;
             filtered.put(g);
@@ -769,6 +833,7 @@ final class GameCatalog {
         for (int i = 0; i < gs.length(); i++) {
             JSONObject g = gs.optJSONObject(i);
             if (g == null) continue;
+            if (!isVisible(g)) continue;
             if (ugcOnly && g.optInt("isUgcGame") != 1) continue;
             if (typeId > 0 && g.optLong("typeId") != typeId) continue;
             n++;

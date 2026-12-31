@@ -454,6 +454,10 @@ final class Handlers {
         if (form.has("sex")) {
             u.put("sex", form.optInt("sex"));
         }
+        if (form.has("birthday")) u.put("birthday", form.optString("birthday"));
+        if (form.has("details")) u.put("details", form.optString("details"));
+        if (form.has("picUrl")) u.put("picUrl", form.optString("picUrl"));
+        u.put("profileConfigured", true);
         u.put("isFirstLogin", false);
         store.save();
         return userEnvelope(u);
@@ -469,10 +473,15 @@ final class Handlers {
         if (imei == null || imei.isEmpty()) {
             imei = "unknown-device";
         }
+        boolean fresh = store.findByKey("visitor:" + imei) == null;
         JSONObject u = store.findOrCreateByKey("visitor:" + imei, true);
         Mail.ensureWelcomeMail(store, u);
+        // New guests see the profile setup before the home page. Returning
+        // players are never blocked again.
+        u.put("isFirstLogin", fresh && !u.optBoolean("profileConfigured", false));
         String token = store.issueToken(u);
         recordLogin(store, u);
+        store.save();
         JSONObject v = new JSONObject();
         v.put("id", u.optLong("userId"));
         v.put("accessToken", token);
@@ -490,10 +499,11 @@ final class Handlers {
         if (device == null || device.isEmpty()) {
             device = "tourist";
         }
+        boolean fresh = store.findByKey("tourist:" + device) == null;
         JSONObject u = store.findOrCreateByKey("tourist:" + device, true);
         Mail.ensureWelcomeMail(store, u);
         store.issueToken(u);
-        u.put("isFirstLogin", true);
+        u.put("isFirstLogin", fresh && !u.optBoolean("profileConfigured", false));
         recordLogin(store, u);
         store.save();
         L.i("tourist login: device=" + device + " -> userId " + u.optLong("userId"));
@@ -574,6 +584,7 @@ final class Handlers {
         if (form.has("details")) u.put("details", form.optString("details"));
         if (form.has("birthday")) u.put("birthday", form.optString("birthday"));
         if (form.has("picUrl")) u.put("picUrl", form.optString("picUrl"));
+        u.put("profileConfigured", true);
         u.put("isFirstLogin", false);
         store.save();
         return userEnvelope(u);

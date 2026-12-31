@@ -102,6 +102,21 @@ if [ -d "$REPO/game_icons" ]; then
   cp -f "$REPO"/game_icons/* "$SEEDS/game_icons/"
   echo "seed: game_icons ($(ls "$REPO/game_icons" | wc -l) files)"
 fi
+# decorate/skin resource pack (11 MB: make all avatar items render)
+DRESS_PACK="10-19_decorate.1607431823179.zip"
+mkdir -p "$SEEDS/dress"
+if [ ! -s "$BUILD/$DRESS_PACK" ]; then
+  echo "fetching dress pack $DRESS_PACK"
+  curl -fsSL --retry 3 --max-time 180 \
+    -o "$BUILD/$DRESS_PACK" \
+    "https://staticgs.sandboxol.com/sandbox/dresses/dress-resources/$DRESS_PACK" || true
+fi
+if [ -s "$BUILD/$DRESS_PACK" ]; then
+  cp -f "$BUILD/$DRESS_PACK" "$SEEDS/dress/$DRESS_PACK"
+  echo "seed: dress pack ($(stat -c%s "$SEEDS/dress/$DRESS_PACK") bytes)"
+else
+  echo "WARNING: dress pack missing - skins stay on the download path" >&2
+fi
 
 # --- rebuild ---
 echo "== apktool b =="

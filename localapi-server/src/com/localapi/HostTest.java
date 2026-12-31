@@ -15,6 +15,7 @@ public final class HostTest {
             System.exit(2);
         }
         StateStore store = new StateStore(new File(args[0]));
+        GameIcons.ensure(store);
         GameCatalog.ensure(store);
         GameCatalog.drift(store);
         Skins.ensure(store);

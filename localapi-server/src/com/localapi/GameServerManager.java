@@ -997,9 +997,7 @@ public final class GameServerManager {
             android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
             h.post(() -> {
                 try {
-                    android.widget.Toast.makeText(ctx.getApplicationContext(),
-                            "Game server ready. Tap the game to play.",
-                            android.widget.Toast.LENGTH_LONG).show();
+                    BmToast.positive(ctx, "Game server ready. Tap the game to play.");
                 } catch (Throwable ignored) {}
             });
         } catch (Throwable ignored) {}

@@ -62,6 +62,22 @@ public final class LocalServer {
                 new File(new File(filesDir, "localapi"), "game_icon.jpg"));
         copySeedDir(app, "localapi/game_icons",
                 new File(new File(filesDir, "localapi"), "game_icons"));
+        // Decorate/skin pack (about 11 MB) ships in the APK so skins work
+        // without a network download on first boot.
+        copySeedAsset(app, "localapi/dress/" + DressRes.PACK_NAME,
+                new File(new File(new File(filesDir, "localapi"), "dress"),
+                        DressRes.PACK_NAME));
+        // The engine keeps maps under the shared SandBoxOL folder. Create the
+        // root so its first map check does not fail with "root dir is missing".
+        try {
+            File mapDir = new File(android.os.Environment.getExternalStorageDirectory(),
+                    "SandboxOL/BlockMan/map");
+            if (!mapDir.isDirectory() && mapDir.mkdirs()) {
+                L.i("created map root: " + mapDir.getAbsolutePath());
+            }
+        } catch (Throwable t) {
+            L.w("map root: " + t);
+        }
         MapAssets.setContext(app);
         MonitorServer.setSharedDir(new File(filesDir, "localapi/gs-attrs"));
         start(filesDir, PORT);

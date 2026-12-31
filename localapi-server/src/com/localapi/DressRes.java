@@ -52,10 +52,10 @@ import org.json.JSONObject;
  */
 final class DressRes {
 
-    /** Newest real decorate generation obtainable from the original CDN. */
-    private static final int DRESS_VERSION = 31;
-    /** The merged all-generations pack (see class doc). */
-    private static final String PACK_NAME = "decorate_merged_v31.1623125813504.zip";
+    /** Real 1.24.4-era decorate generation from the original CDN. */
+    private static final int DRESS_VERSION = 19;
+    /** The 1.24.4-era decorate pack (295 files, ~11 MB). */
+    static final String PACK_NAME = "10-19_decorate.1607431823179.zip";
 
     private static final int PACK_ATTEMPTS = 3;
     private static final int PACK_CONNECT_TIMEOUT_MS = 10000;
@@ -67,10 +67,14 @@ final class DressRes {
 
     /** Public release asset — no credentials needed on device. */
     private static final String PACK_URL = AssetHosts.dressPackUrl(PACK_NAME);
-    /** MD5 of the decorate pack (from the pack manifest; the client's
+    /** The same real pack on the live Blockman GO CDN (fallback when the
+     * release asset is missing). */
+    private static final String LIVE_PACK_URL =
+            "https://staticgs.sandboxol.com/sandbox/dresses/dress-resources/" + PACK_NAME;
+    /** MD5 of the decorate pack (from the original CDN pack; the client's
      * DecorationResourcesResponse.hash carries the same value). */
     private static final String PACK_MD5 = System.getProperty(
-            "localapi.dressPackMd5", "ae133c31151484813ee4b605a1859c7c");
+            "localapi.dressPackMd5", "a6109fdd8022452b2ffb85ebb6df5abf");
 
     private static final Object LOCK = new Object();
     private static volatile Boolean packOk;
@@ -189,8 +193,9 @@ final class DressRes {
             IOException last = null;
             for (int i = 1; i <= PACK_ATTEMPTS && last == null; i++) {
                 try {
-                    L.i("dress: downloading decorate pack (attempt " + i + ")");
-                    byte[] data = httpGet(PACK_URL,
+                    String url = (i == 1) ? LIVE_PACK_URL : PACK_URL;
+                    L.i("dress: downloading decorate pack (attempt " + i + ") " + url);
+                    byte[] data = httpGet(url,
                             PACK_CONNECT_TIMEOUT_MS, PACK_READ_TIMEOUT_MS);
                     if (data == null || data.length < PACK_MIN_BYTES) {
                         throw new IOException("pack too small / empty");

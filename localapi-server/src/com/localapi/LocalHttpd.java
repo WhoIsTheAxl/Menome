@@ -25,6 +25,9 @@ public class LocalHttpd extends NanoHTTPD {
     public LocalHttpd(int port, StateStore store) {
         super("127.0.0.1", port);
         this.store = store;
+        // The icon route must work no matter which boot path built the store,
+        // so point GameIcons at the store here too (idempotent).
+        GameIcons.ensure(store);
     }
 
     @Override
@@ -282,10 +285,16 @@ public class LocalHttpd extends NanoHTTPD {
         // header was present (not that it resolved — handlers own that).
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         String auth = ctx.header("access-token") == null ? "anon" : "tok";
+        String code = envelopeCode(json);
         L.i("REQ " + verb + " " + uri
                 + (fBody.isEmpty() ? "" : " body=" + Handlers.abbrev(fBody)));
-        L.i("RES " + verb + " " + uri + " " + json.length() + "b " + envelopeCode(json)
+        L.counterInc("http." + verb + "." + code);
+        L.i("RES " + verb + " " + uri + " " + json.length() + "b " + code
                 + " " + ms + "ms auth=" + auth);
+        if (!"code=1".equals(code)) {
+            L.w("api", "RES-FAIL " + verb + " " + uri + " " + code
+                    + " " + ms + "ms auth=" + auth);
+        }
         return respond(json);
     }
 

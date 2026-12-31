@@ -2,20 +2,30 @@ package com.localapi;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.InputStream;
-
-import org.json.JSONObject;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Per-game icon serving for the local API.
  *
  * The icon bytes ship inside the APK under assets/localapi/game_icons/ and are
  * copied into <files>/localapi/game_icons/ on first boot (see LocalServer).
- * Each file is named "<scriptId>..." (e.g. g1008.png, g1001-1234.webp) so it
- * can be resolved from a game's scriptType. When no icon file exists for a
- * game, callers fall back to the shared DEFAULT_COVER_URL.
+ * Each file is named "<scriptId>...". When an id has no own file, an alias
+ * (duplicate/sub-game ids) is tried, then placeholder.png — so no game in the
+ * catalog can ever end up without an icon.
  */
 final class GameIcons {
+
+    /** Script ids with no distinct cover of their own -> a matching family icon. */
+    private static final Map<String, String> ALIASES = new HashMap<String, String>();
+    static {
+        ALIASES.put("g1003", "g1001"); // Team Hungry Game -> Hungry Game
+        ALIASES.put("g1012", "g1011"); // Snow Battle -> Snowball Battle
+        ALIASES.put("g3042", "g1042"); // old Pixel Gun hall family
+        ALIASES.put("g3043", "g1042");
+        ALIASES.put("g3044", "g1042");
+        ALIASES.put("g3045", "g1042");
+    }
 
     private static File dir;
 
@@ -23,7 +33,9 @@ final class GameIcons {
 
     /** Point at the on-device icon dir (idempotent). */
     static void ensure(StateStore store) {
-        dir = new File(store.baseDir(), "game_icons");
+        File d = new File(store.baseDir(), "game_icons");
+        if (dir != null && dir.equals(d)) return; // already pointed here
+        dir = d;
         if (dir.exists() && dir.isDirectory()) {
             String[] fs = dir.list();
             L.i("game icons: " + (fs == null ? 0 : fs.length) + " files in "
@@ -37,17 +49,27 @@ final class GameIcons {
         return dir;
     }
 
-    /** True when an icon file exists for the given script type. */
+    /** True when a real or placeholder icon can be served for the script type. */
     static boolean has(String scriptType) {
         return fileFor(scriptType) != null;
     }
 
-    /** Resolve the icon file for a script type, or null when none exists. */
+    /** Resolve the icon file for a script type (alias + placeholder fallback). */
     static File fileFor(String scriptType) {
-        File d = dir();
-        if (d == null || !d.exists() || scriptType == null || scriptType.isEmpty()) {
-            return null;
+        if (scriptType == null || scriptType.isEmpty()) return placeholder();
+        File f = find(scriptType);
+        if (f != null) return f;
+        String alias = ALIASES.get(scriptType);
+        if (alias != null) {
+            f = find(alias);
+            if (f != null) return f;
         }
+        return placeholder();
+    }
+
+    private static File find(String scriptType) {
+        File d = dir();
+        if (d == null || !d.exists()) return null;
         File[] files = d.listFiles();
         if (files == null) return null;
         for (File f : files) {
@@ -60,8 +82,18 @@ final class GameIcons {
         return null;
     }
 
-    /** Loopback icon URL for a script type, or null when no icon exists. */
+    private static File placeholder() {
+        File p = find("placeholder");
+        if (p != null) return p;
+        File d = dir();
+        if (d == null || !d.exists()) return null;
+        File[] files = d.listFiles();
+        return (files == null || files.length == 0) ? null : files[0];
+    }
+
+    /** Loopback icon URL for a script type, or null when no icon dir exists. */
     static String iconUrl(String scriptType) {
+        if (scriptType == null || scriptType.isEmpty()) return null;
         if (fileFor(scriptType) == null) return null;
         return Handlers.LOCAL_BASE_URL + "/localapi/game_icons/" + scriptType;
     }

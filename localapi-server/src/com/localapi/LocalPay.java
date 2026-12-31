@@ -78,9 +78,9 @@ public final class LocalPay {
                                 }
                                 refreshMoney(activity);
                                 notifyPurchased(fVipPurchase, fSub);
-                                toast(activity, "base_recharge_success", "Purchase complete");
+                                toast(activity, "base_recharge_success", "Purchase complete", false);
                             } else {
-                                toast(activity, "", "Purchase failed");
+                                toast(activity, "", "Purchase failed", true);
                             }
                         }
                     });
@@ -162,13 +162,15 @@ public final class LocalPay {
         }
     }
 
-    private static void toast(Context context, String resName, String fallback) {
+    private static void toast(Context context, String resName, String fallback, boolean negative) {
         try {
             String msg = fallback;
-            int id = context.getResources().getIdentifier(resName, "string",
-                    context.getPackageName());
-            if (id > 0) msg = context.getString(id);
-            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show();
+            if (resName != null && !resName.isEmpty()) {
+                int id = context.getResources().getIdentifier(resName, "string",
+                        context.getPackageName());
+                if (id > 0) msg = context.getString(id);
+            }
+            BmToast.show(context, msg, negative);
         } catch (Throwable ignored) {
         }
     }
