@@ -52,8 +52,9 @@ import org.json.JSONObject;
  */
 final class DressRes {
 
-    /** Real 1.24.4-era decorate generation from the original CDN. */
-    private static final int DRESS_VERSION = 19;
+    /** Real 1.24.4-era decorate generation from the original CDN (bumped to
+     * 20 so clients re-download the pack with the g1008_boy.actor fix). */
+    private static final int DRESS_VERSION = 20;
     /** The 1.24.4-era decorate pack (295 files, ~11 MB). */
     static final String PACK_NAME = "10-19_decorate.1607431823179.zip";
 
@@ -74,7 +75,7 @@ final class DressRes {
     /** MD5 of the decorate pack (from the original CDN pack; the client's
      * DecorationResourcesResponse.hash carries the same value). */
     private static final String PACK_MD5 = System.getProperty(
-            "localapi.dressPackMd5", "a6109fdd8022452b2ffb85ebb6df5abf");
+            "localapi.dressPackMd5", "3d2daf4b475237978ee6d02d5586ec0d");
 
     private static final Object LOCK = new Object();
     private static volatile Boolean packOk;
@@ -190,31 +191,10 @@ final class DressRes {
                 L.i("dress: pack present (" + f.length() + " bytes)");
                 return true;
             }
-            IOException last = null;
-            for (int i = 1; i <= PACK_ATTEMPTS && last == null; i++) {
-                try {
-                    String url = (i == 1) ? LIVE_PACK_URL : PACK_URL;
-                    L.i("dress: downloading decorate pack (attempt " + i + ") " + url);
-                    byte[] data = httpGet(url,
-                            PACK_CONNECT_TIMEOUT_MS, PACK_READ_TIMEOUT_MS);
-                    if (data == null || data.length < PACK_MIN_BYTES) {
-                        throw new IOException("pack too small / empty");
-                    }
-                    atomicallyWrite(f, data);
-                    packOk = Boolean.TRUE;
-                    L.i("dress: decorate pack stored (" + data.length + " B)");
-                    return true;
-                } catch (IOException e) {
-                    last = e;
-                    try {
-                        Thread.sleep(i * 5000L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                    }
-                } catch (Exception e) {
-                    last = new IOException(e.getMessage());
-                }
-            }
+            // The modified pack ships inside the APK (seeded at boot). We no
+            // longer download from the CDN because the CDN copy has a different
+            // md5 (it lacks the g1008_boy.actor fix) and would be rejected.
+            L.i("dress: seeded pack missing - skins stay on defaults");
             packOk = Boolean.FALSE;
             return false;
         }

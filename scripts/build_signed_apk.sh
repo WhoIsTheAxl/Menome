@@ -105,6 +105,11 @@ fi
 # decorate/skin resource pack (11 MB: make all avatar items render)
 DRESS_PACK="10-19_decorate.1607431823179.zip"
 mkdir -p "$SEEDS/dress"
+# Prefer a locally modified pack (ships g1008_boy.actor fix) over the CDN copy.
+if [ -s "$REPO/$DRESS_PACK" ]; then
+  cp -f "$REPO/$DRESS_PACK" "$BUILD/$DRESS_PACK"
+  echo "seed: using local dress pack $DRESS_PACK"
+fi
 if [ ! -s "$BUILD/$DRESS_PACK" ]; then
   echo "fetching dress pack $DRESS_PACK"
   curl -fsSL --retry 3 --max-time 180 \
