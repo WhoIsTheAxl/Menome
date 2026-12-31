@@ -25,6 +25,8 @@ final class GameIcons {
         ALIASES.put("g3043", "g1042");
         ALIASES.put("g3044", "g1042");
         ALIASES.put("g3045", "g1042");
+        ALIASES.put("g1008", "bedwars_icon"); // BedWars gameplay icon
+        ALIASES.put("g1046", "bedwars_icon"); // BedWars hall icon
     }
 
     private static File dir;
@@ -57,13 +59,15 @@ final class GameIcons {
     /** Resolve the icon file for a script type (alias + placeholder fallback). */
     static File fileFor(String scriptType) {
         if (scriptType == null || scriptType.isEmpty()) return placeholder();
-        File f = find(scriptType);
-        if (f != null) return f;
+        // Aliases take priority so a dedicated icon (e.g. bedwars_icon.png)
+        // overrides any stale per-id file that ships in the pack.
         String alias = ALIASES.get(scriptType);
         if (alias != null) {
-            f = find(alias);
-            if (f != null) return f;
+            File af = find(alias);
+            if (af != null) return af;
         }
+        File f = find(scriptType);
+        if (f != null) return f;
         return placeholder();
     }
 

@@ -2258,10 +2258,19 @@ final class Handlers {
     private static String multiClothe(Ctx ctx, StateStore store) {
         JSONObject u = store.resolve(ctx.header("access-token"), ctx.header("userid"));
         JSONArray ids = csvIds(ctx.query("ids"));
-        DressShop.setUsing(store, u, ids, true);
-        JSONArray out = new JSONArray();
+        // Tighten: only wear items the user actually owns (and that exist).
+        JSONArray allowed = new JSONArray();
         for (int i = 0; i < ids.length(); i++) {
-            JSONObject d = DressShop.byId(store, ids.optLong(i));
+            long id = ids.optLong(i);
+            if (id <= 0) continue;
+            if (DressShop.byId(store, id) == null) continue;
+            if (!DressShop.owned(store, u, id)) continue;
+            allowed.put(id);
+        }
+        DressShop.setUsing(store, u, allowed, true);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < allowed.length(); i++) {
+            JSONObject d = DressShop.byId(store, allowed.optLong(i));
             if (d != null) out.put(DressShop.singleJson(store, u, d));
         }
         return envelope("list", out.toString());
@@ -5899,6 +5908,10 @@ final class Handlers {
         out.put("gDiamonds", u.optLong("gDiamonds"));
         out.put("password", u.optString("password"));
         out.put("isFirstLogin", u.optBoolean("isFirstLogin"));
+        out.put("profileConfigured", u.optBoolean("profileConfigured", false));
+        out.put("realNameStatus", u.optInt("realNameStatus", -1));
+        out.put("country", u.optString("country", ""));
+        out.put("region", u.optString("region", ""));
         out.put("expireDate", u.optString("expireDate"));
         out.put("vip", u.optInt("vip"));
         out.put("hasPassword", u.optBoolean("hasPassword"));

@@ -230,6 +230,10 @@ public final class StateStore {
         u.put("account", "");
         u.put("nickName", guest ? ("Guest" + id) : ("Player" + id));
         u.put("sex", 0);
+        u.put("realNameStatus", -1);
+        u.put("country", "");
+        u.put("region", "");
+        u.put("profileConfigured", false);
         u.put("picUrl", "");
         u.put("details", "");
         u.put("telephone", "");
