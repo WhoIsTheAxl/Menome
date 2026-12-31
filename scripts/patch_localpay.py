@@ -6,7 +6,7 @@ The client's GooglePlayPayService.startPay checks ChannelManager.isHasGoogleServ
 and shows "Please download Google Store first" when Google Play is missing. This
 patch replaces that method body with a call to LocalPay.start(Activity, productId)
 in the injected localapi classes6.dex, which credits the product on the embedded
-server and refreshes the wallet.
+server (gold/diamond packs, VIP, and subscriptions) and refreshes the wallet.
 """
 import os
 import re
@@ -48,8 +48,6 @@ def main() -> int:
     m = METHOD_RE.search(text)
     if not m:
         sys.exit(f"error: startPay(5-arg) method not found in {path}")
-    patched = text[:m.start(2)] + "\n" + REPLACEMENT + text[m.end(1):]
-    # Simpler: rebuild the matched region
     patched = text[:m.start()] + m.group(1) + REPLACEMENT + "\n.end method" + text[m.end():]
     path.write_text(patched, encoding="utf-8")
     print(f"localpay patch applied to {path.relative_to(APKTOOL_DIR)}")

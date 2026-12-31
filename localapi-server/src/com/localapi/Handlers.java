@@ -278,7 +278,7 @@ final class Handlers {
         if ("firstTopReward".equals(name)) return envelope("obj", "{\"status\":1,\"rewardList\":[]}");
         if ("thirdPayFlag".equals(name)) return envelope("bool", "false");
         if ("payssionSignature".equals(name)) return payssionSignature(ctx, store);
-        if ("vipProducts".equals(name)) return envelope("obj", "{\"expireDate\":\"\",\"vip\":0,\"products\":{}}");
+        if ("vipProducts".equals(name)) return vipProducts(ctx, store);
         if ("thirdPayList".equals(name)) return envelope("obj", "{\"show\":false,\"payChannel\":[],\"currency\":\"\"}");
         // ---- Phase 5: dispatch bridge (loopback gAddr API shape) + suits + upload ----
         if ("dispatch".equals(name)) return dispatch(ctx, store, false);
@@ -611,6 +611,9 @@ final class Handlers {
     private static String appConfig(Ctx ctx, StateStore store) {
         JSONObject c = new JSONObject();
         c.put("WhitelistLink", new org.json.JSONArray());
+        JSONArray vipLevels = new JSONArray();
+        for (int i = 1; i <= 4; i++) vipLevels.put(i);
+        c.put("vipList", vipLevels);
         c.put("activityUrl", "");
         c.put("activityVersionCode", 0);
         c.put("adsConfig", new JSONObject());
@@ -1893,20 +1896,99 @@ final class Handlers {
         return envelope("obj", v.toString());
     }
 
-    /** GET /pay/api/v1/sub/info/get — VipSubInfo (no subscriptions locally). */
+    /** GET /pay/api/v1/sub/info/get — VipSubInfo with real local subscription state. */
     private static String getSubscribeInfo(Ctx ctx, StateStore store) {
         JSONObject u = store.resolve(ctx.header("access-token"), ctx.header("userid"));
+        JSONObject st = store.userState(u);
+        JSONObject subs = st.optJSONObject("subscriptions");
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+        long now = System.currentTimeMillis();
         JSONObject p = new JSONObject();
         p.put("vip", u.optInt("vip"));
         p.put("expireDate", u.optString("expireDate"));
         for (String s : new String[]{"1", "2", "3", "4"}) {
-            p.put("vip" + s + "ExpiredAt", "");
-            p.put("vip" + s + "ExpiredAtStr", "");
+            JSONObject rec = subs == null ? null : subs.optJSONObject(s);
+            long over = rec == null ? 0 : rec.optLong("over", 0);
+            String overStr = over > now ? fmt.format(new java.util.Date(over)) : "";
+            p.put("vip" + s + "ExpiredAt", over > now ? String.valueOf(over / 1000L) : "");
+            p.put("vip" + s + "ExpiredAtStr", overStr);
+        }
+        JSONArray subInfo = new JSONArray();
+        for (String s : new String[]{"1", "2", "3", "4"}) {
+            JSONObject rec = subs == null ? null : subs.optJSONObject(s);
+            if (rec == null || rec.optLong("over", 0) <= now) continue;
+            long begin = rec.optLong("begin", now);
+            long over = rec.optLong("over", now);
+            JSONObject si = new JSONObject();
+            si.put("userId", u.optLong("userId"));
+            si.put("appType", "android");
+            si.put("vipType", Integer.parseInt(s));
+            // "4" = SUBSCRIPTION_PURCHASED (isSubscribe() accepts 1,2,4,7,8)
+            si.put("subStatus", "4");
+            String beginStr = fmt.format(new java.util.Date(begin));
+            String overStr = fmt.format(new java.util.Date(over));
+            si.put("subBeginDate", beginStr);
+            si.put("subBeginDateStr", beginStr);
+            si.put("subOverDate", overStr);
+            si.put("subOverDateStr", overStr);
+            subInfo.put(si);
         }
         JSONObject sub = new JSONObject();
         sub.put("playerInfo", p);
-        sub.put("subInfo", new JSONArray());
+        sub.put("subInfo", subInfo);
         return envelope("obj", sub.toString());
+    }
+
+    /** GET /pay/api/v1|v2/pay/products/vip — VipProductResponse for the VIP
+     *  and subscription purchase dialogs. Uses the client's real SKU ids so
+     *  startGooglePayActivity -> (patched) startPay -> LocalPay credits them. */
+    private static String vipProducts(Ctx ctx, StateStore store) {
+        JSONObject u = store.resolve(ctx.header("access-token"), ctx.header("userid"));
+        JSONObject r = new JSONObject();
+        r.put("vip", u.optInt("vip"));
+        r.put("expireDate", u.optString("expireDate"));
+        JSONObject products = new JSONObject();
+        JSONArray vipList = new JSONArray();
+        JSONArray subList = new JSONArray();
+        String[] names = {"VIP", "VIP+", "MVP", "MVP+"};
+        double[] vipPrices = {2.99, 4.99, 9.99, 19.99};
+        // Same price as the matching VIP tier: the recharge page pairs each
+        // local.vip product with a VipProductEntity by equal price.
+        double[] subPrices = vipPrices;
+        for (int level = 1; level <= 4; level++) {
+            JSONObject vp = new JSONObject();
+            vp.put("id", 9100 + level);
+            vp.put("productId", "and.vip." + level + ".1");
+            vp.put("name", names[level - 1]);
+            vp.put("desc", "Unlock " + names[level - 1] + " for 30 days.");
+            vp.put("price", vipPrices[level - 1]);
+            vp.put("diamonds", 0);
+            vp.put("gift", 0);
+            vp.put("month", 1);
+            vp.put("level", level);
+            vp.put("type", "vip");
+            vp.put("resPic", "");
+            vipList.put(vp);
+
+            JSONObject sp = new JSONObject();
+            sp.put("id", 9200 + level);
+            sp.put("productId", "and.vip" + level + "." + level + ".1");
+            sp.put("name", names[level - 1] + " Subscription");
+            sp.put("desc", names[level - 1] + " monthly subscription (30 days).");
+            sp.put("price", subPrices[level - 1]);
+            sp.put("diamonds", 300 * level);
+            sp.put("gift", 0);
+            sp.put("month", 1);
+            sp.put("level", level);
+            sp.put("type", "sub");
+            sp.put("resPic", "");
+            subList.put(sp);
+        }
+        products.put("vip", vipList);
+        products.put("sub", subList);
+        r.put("products", products);
+        return envelope("obj", r.toString());
     }
 
     // ------------------------------- Phase 3: decoration + dress shop
@@ -2737,6 +2819,89 @@ final class Handlers {
         return envelope("list", ensureProducts(store).toString());
     }
 
+    /**
+     * Find a product by exact server id, or synthesize one for the client's
+     * hardcoded Google Play SKUs (and.vip.N.M, and.vipN.N.1, and.vipsub,
+     * and.diamond.N, and.cubes.N, and.gcubes.N, and.gift.N, and.pass.N,
+     * and.dragon.N). Returns null when the SKU is not recognized.
+     */
+    private static JSONObject resolveProduct(JSONArray prods, String sku) {
+        if (sku == null || sku.isEmpty()) return null;
+        for (int i = 0; i < prods.length(); i++) {
+            JSONObject p = prods.optJSONObject(i);
+            if (p != null && sku.equals(p.optString("productId"))) return p;
+        }
+        if (!sku.startsWith("and.")) return null;
+        JSONObject p = new JSONObject();
+        p.put("productId", sku);
+        p.put("name", sku);
+        p.put("desc", "Local purchase — credits your wallet instantly.");
+        p.put("price", 0.0);
+        p.put("currency", 0);
+        p.put("golds", 0L);
+        p.put("diamonds", 0L);
+        p.put("gift", 0L);
+        p.put("month", 0);
+        p.put("level", 0);
+        p.put("isVip", false);
+        p.put("isSub", false);
+        p.put("isFree", false);
+        if (sku.contains("vip")) {
+            int level = 1;
+            int months = 1;
+            boolean sub = false;
+            if (sku.startsWith("and.vipsub")) {
+                sub = true;
+            } else {
+                String rest = sku.substring("and.vip".length());
+                if (rest.startsWith(".")) rest = rest.substring(1);
+                String[] parts = rest.split("\\.");
+                if (parts.length >= 2) {
+                    try {
+                        level = Math.max(1, Integer.parseInt(parts[0]));
+                        months = Math.max(1, Integer.parseInt(parts[1]));
+                    } catch (NumberFormatException ignored) {
+                    }
+                    if (parts.length >= 3) sub = true;
+                }
+            }
+            p.put("isVip", true);
+            p.put("isSub", sub);
+            p.put("level", level);
+            p.put("month", months);
+            p.put("diamonds", sub ? 300L * level : 0L);
+            p.put("name", "VIP " + level + (sub ? " Subscription" : ""));
+            p.put("desc", "Local VIP purchase (" + months + " month).");
+            return p;
+        }
+        long qty = 1;
+        int dot = sku.lastIndexOf('.');
+        if (dot >= 0 && dot + 1 < sku.length()) {
+            try {
+                qty = Math.max(1, Long.parseLong(sku.substring(dot + 1)));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String key = sku.toLowerCase(java.util.Locale.US);
+        if (key.contains("gcube") || key.contains("gift")) {
+            p.put("currency", 1);
+            p.put("gift", qty);
+        } else if (key.contains("cube") || key.contains("diamond")) {
+            p.put("currency", 1);
+            p.put("diamonds", qty);
+        } else if (key.contains("pass")) {
+            p.put("currency", 2);
+            p.put("golds", qty * 100L);
+        } else if (key.contains("dragon")) {
+            p.put("currency", 1);
+            p.put("diamonds", qty * 10L);
+        } else {
+            p.put("currency", 2);
+            p.put("golds", qty * 100L);
+        }
+        return p;
+    }
+
     /** Strict auth for economy-mutating endpoints: token must resolve to a real user. */
     private static JSONObject requireUser(Ctx ctx, StateStore store) {
         JSONObject u = store.findByToken(ctx.header("access-token"));
@@ -2761,14 +2926,7 @@ final class Handlers {
         }
         JSONObject form = body(ctx);
         String sku = form.optString("sku");
-        JSONArray prods = ensureProducts(store);
-        JSONObject product = null;
-        for (int i = 0; i < prods.length(); i++) {
-            if (sku.equals(prods.getJSONObject(i).optString("productId"))) {
-                product = prods.getJSONObject(i);
-                break;
-            }
-        }
+        JSONObject product = resolveProduct(ensureProducts(store), sku);
         if (product == null) {
             return fail("unknown product: " + sku);
         }
@@ -2788,26 +2946,58 @@ final class Handlers {
         }
         JSONObject form = body(ctx);
         String sku = form.optString("sku");
-        JSONArray prods = ensureProducts(store);
-        for (int i = 0; i < prods.length(); i++) {
-            JSONObject product = prods.getJSONObject(i);
-            if (sku.equals(product.optString("productId"))) {
-                int level = product.optInt("level");
-                u.put("vip", Math.max(u.optInt("vip"), level));
-                String until = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
-                        java.util.Locale.US).format(
-                        new java.util.Date(System.currentTimeMillis() + 30L * 86_400_000L));
-                u.put("expireDate", until);
-                store.save();
-                JSONObject v = new JSONObject();
-                v.put("vip", u.optInt("vip"));
-                v.put("expireDate", until);
-                v.put("gDiamonds", u.optLong("gDiamonds"));
-                recordPay(store, u, product, 0);
-                return envelope("obj", v.toString());
+        JSONObject product = resolveProduct(ensureProducts(store), sku);
+        if (product == null) return fail("unknown product: " + sku);
+        long until = applyVip(u, store, product.optInt("level", 1),
+                Math.max(1, product.optInt("month", 1)), product.optBoolean("isSub", false));
+        store.save();
+        JSONObject v = new JSONObject();
+        v.put("vip", u.optInt("vip"));
+        v.put("expireDate", u.optString("expireDate"));
+        v.put("gDiamonds", u.optLong("gDiamonds"));
+        v.put("until", until);
+        recordPay(store, u, product, 0);
+        return envelope("obj", v.toString());
+    }
+
+    /** Extend VIP/subscription on the user and return the new expiry time. */
+    private static long applyVip(JSONObject u, StateStore store, int level, int months, boolean isSub) {
+        long now = System.currentTimeMillis();
+        long base = now;
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+        String cur = u.optString("expireDate");
+        if (cur != null && !cur.isEmpty()) {
+            try {
+                java.util.Date d = fmt.parse(cur);
+                if (d != null && d.getTime() > now) base = d.getTime();
+            } catch (java.text.ParseException ignored) {
             }
         }
-        return fail("unknown product: " + sku);
+        long until = base + 30L * months * 86_400_000L;
+        u.put("vip", Math.max(u.optInt("vip"), level));
+        u.put("expireDate", fmt.format(new java.util.Date(until)));
+        if (isSub) {
+            JSONObject st = store.userState(u);
+            JSONObject subs = st.optJSONObject("subscriptions");
+            if (subs == null) {
+                subs = new JSONObject();
+                st.put("subscriptions", subs);
+            }
+            String key = String.valueOf(level);
+            JSONObject rec = subs.optJSONObject(key);
+            long begin = now;
+            long over = until;
+            if (rec != null) {
+                long oldOver = rec.optLong("over", 0);
+                if (oldOver > now) over = oldOver + 30L * months * 86_400_000L;
+            }
+            JSONObject nr = new JSONObject();
+            nr.put("begin", begin);
+            nr.put("over", over);
+            subs.put(key, nr);
+        }
+        return until;
     }
 
     /**
@@ -2820,23 +3010,14 @@ final class Handlers {
         JSONObject u = store.findByUserId(userId);
         if (u == null) return fail("user not found");
         if (sku == null || sku.isEmpty()) return fail("sku required");
-        JSONArray prods = ensureProducts(store);
-        JSONObject product = null;
-        for (int i = 0; i < prods.length(); i++) {
-            JSONObject p = prods.optJSONObject(i);
-            if (p != null && sku.equals(p.optString("productId"))) {
-                product = p;
-                break;
-            }
-        }
+        JSONObject product = resolveProduct(ensureProducts(store), sku);
         if (product == null) return fail("unknown product: " + sku);
         if (product.optBoolean("isVip")) {
-            int level = product.optInt("level", 1);
-            u.put("vip", Math.max(u.optInt("vip"), level));
-            String until = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
-                    java.util.Locale.US).format(
-                    new java.util.Date(System.currentTimeMillis() + 30L * 86_400_000L));
-            u.put("expireDate", until);
+            applyVip(u, store, product.optInt("level", 1),
+                    Math.max(1, product.optInt("month", 1)), product.optBoolean("isSub", false));
+            if (product.optLong("diamonds") > 0) {
+                store.award(u, "diamonds", product.optLong("diamonds"));
+            }
         } else {
             long qty = product.optLong("golds") + product.optLong("diamonds");
             store.award(u, product.optInt("currency") == 2 ? "golds" : "diamonds", qty);
@@ -2845,7 +3026,12 @@ final class Handlers {
         recordPay(store, u, product, 0);
         store.save();
         L.i("local purchase: userId=" + userId + " sku=" + sku);
-        return envelope("obj", rechargeEntity(u, 0).toString());
+        JSONObject resp = rechargeEntity(u, 0);
+        resp.put("vip", u.optInt("vip"));
+        resp.put("expireDate", u.optString("expireDate"));
+        resp.put("isVipPurchase", product.optBoolean("isVip"));
+        resp.put("isSubscription", product.optBoolean("isSub", false));
+        return envelope("obj", resp.toString());
     }
 
     private static void recordPay(StateStore store, JSONObject u, JSONObject product,
