@@ -60,7 +60,7 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2", "libnoatexit.so"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b13"; // real ServerGame scripts + official m1046_2/m1008_2 maps with terrain
+    private static final String STAGE_VERSION = "g1008-b14"; // real ServerGame scripts + official m1046_2/m1008_2 maps with terrain (Loader.lua terrain path fix)
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
@@ -104,6 +104,11 @@ public final class GameServerManager {
     private static volatile boolean sDynarecUserForced = false;
     // True once we have fallen back from Dynarec to interpreter after a crash.
     private static volatile boolean sDynarecFallbackUsed = false;
+    // True while a deliberate stop (target switch / bind retry) is in progress;
+    // suppresses the automatic relaunch after an exit.
+    private static volatile boolean sStopping = false;
+    // True while an automatic relaunch is already scheduled.
+    private static volatile boolean sRestartScheduled = false;
     // True once the GameServer's RakNet UDP socket is bound on 127.0.0.1:31108.
     // Under Box64 this can take 25 s or more (longer on slow phones), while
     // the client only retries a game connection for ~20 s.
@@ -196,9 +201,13 @@ public final class GameServerManager {
         }
         synchronized (LOCK) {
             boolean same = target.equals(sTargetGame);
-            if (same && (isAlive() || MonitorServer.probe())) return;
+            // Only a live GameServer counts as ready. A stale monitor socket
+            // (the Java process stayed up after the server crashed) must not
+            // block a relaunch, or every retry gets no server address.
+            if (same && isAlive()) return;
             if (!same && isAlive()) {
                 L.i("gs: switching server target " + sTargetGame + " -> " + target);
+                sStopping = true;
                 Process p = sProcess;
                 try {
                     int op = (int) pid();
@@ -212,6 +221,7 @@ public final class GameServerManager {
                     }
                 } catch (InterruptedException ignored) {}
                 try { Thread.sleep(700); } catch (InterruptedException ignored) {}
+                sStopping = false;
             }
             sTargetGame = target;
             if (sContext != null) startIfPossible(sContext);
@@ -223,6 +233,8 @@ public final class GameServerManager {
         if (context != null) sContext = context;
         synchronized (LOCK) {
             try {
+                sStopping = false;
+                sRestartScheduled = false;
                 if (isAlive()) return;
                 File bin = findBinary(context);
                 File box64 = findBox64(context);
@@ -452,6 +464,7 @@ public final class GameServerManager {
                             reason = "exit_" + code;
                         }
                         sExitReason = reason;
+                        boolean willFallback = false;
                         // Auto-fallback: if a Dynarec launch crashes early, retry
                         // once in interpreter mode (BOX64_DYNAREC=0). This is the
                         // compatibility fallback the Box64 docs recommend when a
@@ -467,6 +480,7 @@ public final class GameServerManager {
                                     && "dynarec".equals(sBox64Mode)
                                     && !sDynarecUserForced
                                     && !sDynarecFallbackUsed) {
+                                willFallback = true;
                                 sDynarecFallbackUsed = true;
                                 sBox64Dynarec = "0";
                                 L.e("gs", "gs: Dynarec crashed (code=" + code
@@ -495,6 +509,10 @@ public final class GameServerManager {
                                 }
                             }
                         } catch (Throwable ignored) {}
+                        // Any other exit (interpreter crash, normal stop not
+                        // requested by us) relaunches the server automatically
+                        // so the next join does not hit a dead GameServer.
+                        if (!willFallback) scheduleRestart();
                         // Copy the exit facts next to the other logs the user
                         // can reach without adb, so a failure on a phone is
                         // visible from the config folder.
@@ -998,7 +1016,7 @@ public final class GameServerManager {
                         final Context ctx = sContext;
                         if (ctx != null) {
                             L.i("gs: retry " + sBindRetries + "/3 after bind failure");
-                            Thread r = new Thread(() -> startIfPossible(ctx), "LocalApiGsRetry");
+                            Thread r = new Thread(() -> { sStopping = false; startIfPossible(ctx); }, "LocalApiGsRetry");
                             r.setDaemon(true);
                             r.start();
                         }
@@ -1051,18 +1069,55 @@ public final class GameServerManager {
      *  address as before. */
     public static String awaitGameAddr(long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
+        // Make sure a dead server is relaunched before we wait for its port.
+        if (!isAlive() && sContext != null) {
+            try { startIfPossible(sContext); } catch (Throwable ignored) {}
+        }
         while (true) {
             if (isListening() && isAlive()) {
                 sListening = true;
                 return "127.0.0.1:" + activePort();
             }
-            if (!isAlive() && !MonitorServer.probe()) return null;
-            if (System.currentTimeMillis() >= deadline) return gameAddr();
+            if (System.currentTimeMillis() >= deadline) {
+                // Prefer the process address once launched (the client keeps
+                // retrying RakNet for a while), never the HTTP API port.
+                if (isAlive()) return "127.0.0.1:" + activePort();
+                return gameAddr();
+            }
             try { Thread.sleep(250); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return gameAddr();
             }
         }
+    }
+
+    /** Address to hand to the client even when the server is still booting.
+     *  Uses the selected game UDP port (never the HTTP API port). */
+    public static String dispatchGameAddr() {
+        String a = gameAddr();
+        if (a != null) return a;
+        return "127.0.0.1:" + activePort();
+    }
+
+    /** Relaunch the GameServer after an unexpected exit (throttled). */
+    private static void scheduleRestart() {
+        if (sStopping || sRestartScheduled) return;
+        final Context ctx = sContext;
+        if (ctx == null) return;
+        sRestartScheduled = true;
+        Thread t = new Thread(() -> {
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+            sRestartScheduled = false;
+            if (sStopping || isAlive()) return;
+            try {
+                L.i("gs: restarting GameServer after exit");
+                startIfPossible(ctx);
+            } catch (Throwable e) {
+                L.e("gs: auto-restart failed: " + e);
+            }
+        }, "LocalApiGsRestart");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Push this user's room attributes after a dispatch was served. */

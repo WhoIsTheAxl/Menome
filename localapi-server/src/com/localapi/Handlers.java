@@ -272,6 +272,11 @@ final class Handlers {
         if ("dressAdsReward".equals(name)) return envelope("obj", "{\"picUrl\":\"\",\"quantity\":150}");
         // ---- Phase 3.7: local wallet + pay products (no real money) ----
         if ("wallet".equals(name)) return wallet(ctx, store);
+        if ("innerWealth".equals(name)) return innerWealth(ctx, store);
+        if ("innerHasRecharge".equals(name)) return envelope("obj", "{\"status\":0}");
+        if ("innerSumRechargeDiamond".equals(name)) return envelope("num", "0");
+        if ("gameSeasonInfo".equals(name)) return gameSeasonInfo();
+        if ("gameUserProps".equals(name)) return envelope("list", "[]");
         if ("payHistory".equals(name)) return payHistory(ctx, store);
         if ("products".equals(name)) return products(ctx, store);
         if ("recharge".equals(name)) return recharge(ctx, store);
@@ -1097,7 +1102,7 @@ final class Handlers {
         // Point the single GameServer at the hall or match script for this dispatch.
         GameServerManager.prepareForGame(engineType);
         String gameAddr = GameServerManager.awaitGameAddr(8000);
-        out.put("gaddr", gameAddr != null ? gameAddr : "127.0.0.1:18080");
+        out.put("gaddr", gameAddr != null ? gameAddr : GameServerManager.dispatchGameAddr());
         out.put("dispUrl", LOCAL_BASE_URL);
         out.put("croomid", croomId);
         out.put("gameType", engineType);
@@ -2822,6 +2827,28 @@ final class Handlers {
         r.put("money", 0);
         r.put("rewardQuantity", rewardQuantity);
         return r;
+    }
+
+    /** GET /pay/i/api/v1/wealth/users/{userId} — server-side wallet query. */
+    private static String innerWealth(Ctx ctx, StateStore store) {
+        long uid = parseLong(ctx.query("userId"), parseLong(ctx.pathParam("userId"), 0));
+        JSONObject u = uid > 0 ? store.findByUserId(uid) : null;
+        if (u == null) u = store.resolve(ctx.header("access-token"), ctx.header("userid"));
+        if (u == null) return fail("user not found");
+        return envelope("obj", rechargeEntity(u, 0).toString());
+    }
+
+    /** GET /gameaide/api/v1/inner/user/segment/info — hall season info.
+     *  The hall Lua reads segment/rank/integral/timeRemains/needReward; a
+     *  generic empty object made math.floor(timeRemains/86400) throw. */
+    private static String gameSeasonInfo() {
+        JSONObject o = new JSONObject();
+        o.put("segment", 1);
+        o.put("rank", 1);
+        o.put("integral", 0);
+        o.put("timeRemains", 30L * 24L * 3600L);
+        o.put("needReward", 0);
+        return envelope("obj", o.toString());
     }
 
     /** GET /pay/api/v1/wealth/record/users/{userId} — persisted pay records. */
