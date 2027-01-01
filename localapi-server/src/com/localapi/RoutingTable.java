@@ -137,6 +137,8 @@ public final class RoutingTable {
         "GET /shop/api/v1/shop/users/vip|H:vipPriceList",
         "GET /shop/api/v2/shop/game/props/new|H:getGameDetailShop",
         "GET /user/api/v1/app/auth-token|H:authToken",
+        "GET /user/api/v1/inner/simple-info|H:innerUserSimpleInfo",
+        "GET /user/api/v1/inner/user/details|H:innerUserDetails",
         "GET /user/api/v1/user/id/card/status|H:idCardStatus",
         "GET /user/api/v1/user/login/change/record|H:loginRecord",
         "GET /user/api/v1/user/nickName/free|H:nickNameFree",

@@ -178,6 +178,8 @@ final class Handlers {
         if ("activityActionList".equals(name)) return activityActionList(ctx, store);
         if ("activityTaskReward".equals(name)) return activityTaskReward(ctx, store);
         if ("getVipInfo".equals(name)) return getVipInfo(ctx, store);
+        if ("innerUserDetails".equals(name)) return innerUserDetails(ctx, store);
+        if ("innerUserSimpleInfo".equals(name)) return innerUserSimpleInfo(ctx, store);
         if ("getSubscribeInfo".equals(name)) return getSubscribeInfo(ctx, store);
         // ---- Phase 3: decoration / dress shop / scrap exchange ----
         if ("dressList".equals(name)) return dressList(ctx, store);
@@ -1895,6 +1897,51 @@ final class Handlers {
         r.put("togetherGames", new JSONArray());
         r.put("searchById", false);
         return r;
+    }
+
+    /**
+     * GET /user/api/v1/inner/user/details?userId=&gameId= — called by the
+     * GameServer's WebService:GetUserAttr during login. A non-object/nil
+     * response makes the script send emErrGetUserAttrFail, which the client
+     * shows as "Getting user attribute failed, please reenter".
+     */
+    private static String innerUserDetails(Ctx ctx, StateStore store) {
+        long userId = parseLong(ctx.query("userId"), 0);
+        JSONObject u = userId > 0 ? store.findByUserId(userId) : null;
+        JSONObject out = new JSONObject();
+        out.put("userId", u == null ? userId : u.optLong("userId"));
+        out.put("nickName", u == null ? ("Player" + userId) : u.optString("nickName", "Player"));
+        out.put("picUrl", u == null ? "" : u.optString("picUrl", ""));
+        out.put("sex", u == null ? 1 : u.optInt("sex", 1));
+        out.put("clanName", "");
+        out.put("role", -1);
+        out.put("propsId", new JSONArray());
+        L.i("GS_USER_DETAILS userId=" + userId + " found=" + (u != null));
+        return envelope("obj", out.toString());
+    }
+
+    /**
+     * GET /user/api/v1/inner/simple-info?userIdList=a,b — batch user info for
+     * the GameServer's UserInfoCache (name, vip, picUrl).
+     */
+    private static String innerUserSimpleInfo(Ctx ctx, StateStore store) {
+        JSONArray out = new JSONArray();
+        String list = ctx.query("userIdList");
+        if (list != null) {
+            for (String part : list.split(",")) {
+                long userId = parseLong(part, 0);
+                if (userId <= 0) continue;
+                JSONObject u = store.findByUserId(userId);
+                JSONObject info = new JSONObject();
+                info.put("userId", userId);
+                info.put("name", u == null ? ("Player" + userId) : u.optString("nickName", "Player"));
+                info.put("nickName", u == null ? ("Player" + userId) : u.optString("nickName", "Player"));
+                info.put("vip", u == null ? 0 : u.optInt("vip", 0));
+                info.put("picUrl", u == null ? "" : u.optString("picUrl", ""));
+                out.put(info);
+            }
+        }
+        return envelope("obj", out.toString());
     }
 
     /** GET /user/api/v1/user/player/info — BuyVipEntity. */

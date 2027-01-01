@@ -1154,13 +1154,18 @@ public final class GameServerManager {
         o.put("secret", "pq0194mxoqfh48L362G6R09T737E273X");
         o.put("isChina", false);
         o.put("heartbeatInterval", 5);
+        // ServerGame Lua calls WebService:GetUserAttr at login; it GETs
+        // ServerHttpHost (/user/api/v1/inner/user/details). Without a host
+        // the request uses a relative URL and fails, which sends
+        // emErrGetUserAttrFail to the client.
+        String apiBase = Handlers.LOCAL_BASE_URL;
         o.put("userConf", "");
-        o.put("propAddr", "");
-        o.put("rankAddr", "");
-        o.put("rewardAddr", "");
-        o.put("blockymodsUrl", "");
-        o.put("blockymodsRewardAddr", "");
-        o.put("blockmanUrl", "");
+        o.put("propAddr", apiBase);
+        o.put("rankAddr", apiBase);
+        o.put("rewardAddr", apiBase);
+        o.put("blockymodsUrl", apiBase);
+        o.put("blockymodsRewardAddr", apiBase);
+        o.put("blockmanUrl", apiBase);
         o.put("gameRankParams", "");
         o.put("isGameParty", false);
         o.put("private", false);
@@ -1172,8 +1177,9 @@ public final class GameServerManager {
         JSONObject redis = new JSONObject();
         redis.put("ip", ""); redis.put("password", ""); redis.put("port", 0);
         o.put("redisConfig", redis);
-        o.put("gameDataServiceAddr", "");
-        o.put("gameDataServiceSecondAddr", "");
+        // DBManager loads player data through these hosts at login.
+        o.put("gameDataServiceAddr", apiBase);
+        o.put("gameDataServiceSecondAddr", apiBase);
         FileOutputStream out = new FileOutputStream(cfg);
         out.write(o.toString().getBytes("UTF-8"));
         out.close();
