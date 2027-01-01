@@ -169,6 +169,37 @@ final class MapAssets {
             }
         }
         if (!mapDir.isDirectory()) return;
+        // Terrain (.mca) for BedWars lives in the bundle's GameSetting tree, not
+        // in the rules-only map dir. Locate it now that the bundle is staged.
+        File mcaSrcDir = null;
+        String[] mcaCandidates = new String[]{
+                "GameSetting/g1001_g1030/BedWar/map",
+                "scripts/GameSetting/g1001_g1030/BedWar/map"};
+        for (String c : mcaCandidates) {
+            File d = new File(bundleDir, c);
+            if (d.isDirectory()) { mcaSrcDir = d; break; }
+        }
+        // Also drop the terrain .mca into the map dir itself so the GameServer
+        // (which reads terrain from mapDir) has them, not just the client zip.
+        if (mcaSrcDir != null && mapDir.isDirectory()) {
+            File[] mc = mcaSrcDir.listFiles();
+            if (mc != null) {
+                for (File f : mc) {
+                    if (!f.isFile() || !f.getName().endsWith(".mca")) continue;
+                    File dst = new File(mapDir, f.getName());
+                    if (!dst.exists() || dst.length() != f.length()) {
+                        try {
+                            java.io.FileInputStream in = new java.io.FileInputStream(f);
+                            java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+                            try {
+                                byte[] buf = new byte[65536]; int n;
+                                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            } finally { in.close(); out.close(); }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        }
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
             File mapsDir = mapsDir(store);
@@ -188,9 +219,29 @@ final class MapAssets {
                             return relPath(mapDir, a).compareTo(relPath(mapDir, b));
                         }
                     });
+                    // Terrain files (.mca) for BedWars come from the bundle's
+                    // GameSetting tree, not the rules-only map dir. Collect them
+                    // so they get zipped at the root with plain r.X.Z.mca names.
+                    java.util.List<File> mcaFiles = new java.util.ArrayList<File>();
+                    if (mcaSrcDir != null) {
+                        File[] mc = mcaSrcDir.listFiles();
+                        if (mc != null) {
+                            for (File f : mc) {
+                                if (f.isFile() && f.getName().endsWith(".mca")) mcaFiles.add(f);
+                            }
+                            java.util.Collections.sort(mcaFiles, new java.util.Comparator<File>() {
+                                public int compare(File a, File b) {
+                                    return a.getName().compareTo(b.getName());
+                                }
+                            });
+                        }
+                    }
                     StringBuilder cs = new StringBuilder();
                     for (File f : allFiles) {
                         cs.append(md5File(f)).append(" *").append(relPath(mapDir, f)).append("\r\n");
+                    }
+                    for (File f : mcaFiles) {
+                        cs.append(md5File(f)).append(" *").append(f.getName()).append("\r\n");
                     }
                     byte[] csBytes = cs.toString().getBytes("UTF-8");
                     java.util.zip.ZipOutputStream zos =
@@ -201,6 +252,18 @@ final class MapAssets {
                         zos.write(csBytes);
                         zos.closeEntry();
                         zipDirContents(mapDir, "", zos);
+                        // Add terrain .mca files at the zip root.
+                        for (File f : mcaFiles) {
+                            java.util.zip.ZipEntry me = new java.util.zip.ZipEntry(f.getName());
+                            zos.putNextEntry(me);
+                            java.io.FileInputStream in = new java.io.FileInputStream(f);
+                            try {
+                                byte[] buf = new byte[65536];
+                                int n;
+                                while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+                            } finally { in.close(); }
+                            zos.closeEntry();
+                        }
                     } finally {
                         try { zos.close(); } catch (Throwable ignored) {}
                     }
@@ -798,6 +861,12 @@ final class MapAssets {
             if (f.exists()) keyFiles.put(k, f);
         }
         byKey = keyFiles;
+        // Augment the BedWars map bundle with terrain (.mca) so the client
+        // renders the map instead of an empty void. The official pack ships
+        // .mca as separate keys; bundle them into the map zip under plain
+        // r.X.Z.mca names and refresh checksums.md5.
+        try { augmentBedWarsTerrain(store, perGame, keyFiles); }
+        catch (Throwable t) { L.e("maps: bedwars terrain augment failed: " + t); }
         indexed = true;
         L.i("maps: indexed " + perGame.size() + " game bundles, "
                 + keyFiles.size() + " servable files");
@@ -840,6 +909,8 @@ final class MapAssets {
                     byGame = g;
                     byKey = k;
                     indexed = true;
+                    try { augmentBedWarsTerrain(store, byGame, byKey); }
+                    catch (Throwable t) { L.e("maps: bedwars terrain augment failed: " + t); }
                     L.i("maps: index loaded (" + g.size() + " games, "
                             + k.size() + " files)");
                     return;
@@ -859,6 +930,160 @@ final class MapAssets {
     }
 
     // ------------------------------------------------------------ io utils
+
+    /**
+     * Bundle the BedWars map's separate .mca terrain keys into the map zip so
+     * the client renders terrain instead of an empty void. Rewrites the zip
+     * (and checksums.md5) in place under a new name and updates the g1008
+     * entry + byKey.
+     */
+    private static void augmentBedWarsTerrain(StateStore store,
+            Map<String, JSONObject> perGame, Map<String, File> byKey) throws Exception {
+        JSONObject entry = (perGame == null) ? null : perGame.get("g1008");
+        if (entry == null) return;
+        String zipName = entry.optString("zipName", "");
+        if (zipName.isEmpty()) return;
+        File mapsDir = mapsDir(store);
+        File origZip = new File(mapsDir, "sandbox/games/maps/" + zipName);
+        if (!origZip.exists() || origZip.length() == 0) return;
+        // Collect m1008_2 .mca keys.
+        java.util.List<String> mcaKeys = new java.util.ArrayList<String>();
+        for (String k : byKey.keySet()) {
+            if (!k.startsWith("sandbox/games/maps/m1008_2.")) continue;
+            if (!k.endsWith(".mca")) continue;
+            mcaKeys.add(k);
+        }
+        if (mcaKeys.isEmpty()) {
+            // Fallback: scan the maps dir for any m1008_2 .mca files.
+            File scanDir = new File(mapsDir, "sandbox/games/maps");
+            if (scanDir.isDirectory()) {
+                File[] fs = scanDir.listFiles();
+                if (fs != null) {
+                    for (File f : fs) {
+                        if (f.isFile() && f.getName().startsWith("m1008_2.")
+                                && f.getName().endsWith(".mca")) {
+                            String k = "sandbox/games/maps/" + f.getName();
+                            if (!byKey.containsKey(k)) byKey.put(k, f);
+                            mcaKeys.add(k);
+                        }
+                    }
+                    java.util.Collections.sort(mcaKeys);
+                }
+            }
+        }
+        if (mcaKeys.isEmpty()) return;
+        java.util.Collections.sort(mcaKeys);
+        // If the zip already contains .mca terrain, nothing to do.
+        boolean alreadyHasMca = false;
+        java.util.zip.ZipFile checkZf = new java.util.zip.ZipFile(origZip);
+        try {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> cen = checkZf.entries();
+            while (cen.hasMoreElements()) {
+                if (cen.nextElement().getName().endsWith(".mca")) { alreadyHasMca = true; break; }
+            }
+        } finally { checkZf.close(); }
+        if (alreadyHasMca) return;
+        // Read original zip entries.
+        java.util.Map<String, byte[]> entries =
+                new java.util.LinkedHashMap<String, byte[]>();
+        String origChecksums = "";
+        java.util.zip.ZipFile zf = new java.util.zip.ZipFile(origZip);
+        try {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry ze = en.nextElement();
+                if (ze.isDirectory()) continue;
+                java.io.InputStream is = zf.getInputStream(ze);
+                java.io.ByteArrayOutputStream bos =
+                        new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                is.close();
+                if ("checksums.md5".equals(ze.getName())) {
+                    origChecksums = new String(bos.toByteArray(), "UTF-8");
+                } else {
+                    entries.put(ze.getName(), bos.toByteArray());
+                }
+            }
+        } finally {
+            zf.close();
+        }
+        // Build new checksums: original + one line per .mca (plain name).
+        StringBuilder cs = new StringBuilder();
+        if (origChecksums != null && !origChecksums.isEmpty()) {
+            cs.append(origChecksums);
+            if (!origChecksums.endsWith("\n")) cs.append("\r\n");
+        }
+        java.util.Map<String, byte[]> mcaData =
+                new java.util.LinkedHashMap<String, byte[]>();
+        for (String key : mcaKeys) {
+            File mf = byKey.get(key);
+            if (mf == null || !mf.exists()) continue;
+            byte[] data = slurpBin(mf);
+            String rest = key.substring("sandbox/games/maps/".length());
+            int ri = rest.indexOf(".r.");
+            String plain = (ri >= 0) ? rest.substring(ri + 1) : mf.getName();
+            if (!plain.endsWith(".mca")) plain = plain + ".mca";
+            mcaData.put(plain, data);
+            java.security.MessageDigest md =
+                    java.security.MessageDigest.getInstance("MD5");
+            md.update(data);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : md.digest()) {
+                hex.append(String.format("%02x", b & 0xff));
+            }
+            cs.append(hex.toString()).append(" *").append(plain).append("\r\n");
+        }
+        if (mcaData.isEmpty()) return;
+        // Write augmented zip to a temp file, then replace original.
+        File tmpZip = new File(origZip.getParentFile(), origZip.getName() + ".tmp");
+        java.util.zip.ZipOutputStream zos =
+                new java.util.zip.ZipOutputStream(
+                        new java.io.FileOutputStream(tmpZip));
+        try {
+            java.util.zip.ZipEntry ce = new java.util.zip.ZipEntry("checksums.md5");
+            zos.putNextEntry(ce);
+            zos.write(cs.toString().getBytes("UTF-8"));
+            zos.closeEntry();
+            for (java.util.Map.Entry<String, byte[]> e : entries.entrySet()) {
+                java.util.zip.ZipEntry ze =
+                        new java.util.zip.ZipEntry(e.getKey());
+                zos.putNextEntry(ze);
+                zos.write(e.getValue());
+                zos.closeEntry();
+            }
+            for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
+                java.util.zip.ZipEntry me =
+                        new java.util.zip.ZipEntry(e.getKey());
+                zos.putNextEntry(me);
+                zos.write(e.getValue());
+                zos.closeEntry();
+            }
+        } finally {
+            try { zos.close(); } catch (Throwable ignored) {}
+        }
+        // Replace original.
+        if (origZip.exists()) origZip.delete();
+        tmpZip.renameTo(origZip);
+        // Also drop the terrain .mca (plain names) into the GameServer bundle's
+        // map dir so the server (which reads terrain from mapDir) has them.
+        try {
+            File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
+            File serverMapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
+            if (serverMapDir.isDirectory() || serverMapDir.mkdirs()) {
+                for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
+                    File dst = new File(serverMapDir, e.getKey());
+                    if (!dst.exists() || dst.length() != e.getValue().length) {
+                        java.io.FileOutputStream fos = new java.io.FileOutputStream(dst);
+                        try { fos.write(e.getValue()); } finally { fos.close(); }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        L.i("maps: augmented bedwars zip with " + mcaData.size()
+                + " mca (" + origZip.length() + " bytes)");
+    }
 
     private static void atomicallyWrite(File file, byte[] data) throws Exception {
         file.getParentFile().mkdirs();
