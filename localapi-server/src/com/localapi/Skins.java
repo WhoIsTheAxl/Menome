@@ -5,6 +5,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
@@ -463,7 +464,12 @@ final class Skins {
 
     private static byte[] httpGet(String url, int connTimeout, int readTimeout)
             throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        if (url.startsWith("file://")) {
+            return slurpBin(new File(url.substring("file://".length())));
+        }
+        URL u = new URL(url);
+        URI uri = new URI(u.getProtocol(), u.getHost(), u.getPath(), u.getQuery(), null);
+        HttpURLConnection c = (HttpURLConnection) uri.toURL().openConnection();
         try {
             c.setConnectTimeout(connTimeout);
             c.setReadTimeout(readTimeout);
