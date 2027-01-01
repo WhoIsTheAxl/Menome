@@ -57,6 +57,10 @@ final class Skins {
     private static Map<Long, JSONObject> byId = new HashMap<Long, JSONObject>();
     /** typeId -> items in catalog order. */
     private static Map<Long, JSONArray> byType = new HashMap<Long, JSONArray>();
+    /** Negative cache for CDN proxy misses: id -> epoch ms until which we skip
+     *  re-fetching (avoids hammering a dead URL and 6s timeouts per icon). */
+    private static Map<Long, Long> proxyFailedUntil = new HashMap<Long, Long>();
+    private static final long PROXY_BACKOFF_MS = 300000L;
 
     private Skins() {}
 
@@ -190,6 +194,13 @@ final class Skins {
                 L.e("skins: icon read failed id=" + id + ": " + t);
             }
         }
+        // Negative cache: skip re-fetching a URL that recently failed.
+        synchronized (LOCK) {
+            Long until = proxyFailedUntil.get(id);
+            if (until != null && System.currentTimeMillis() < until.longValue()) {
+                return null;
+            }
+        }
         // proxy fallback — the catalog item carries the original url
         JSONObject it = byId(id);
         if (it == null) return null;
@@ -197,7 +208,10 @@ final class Skins {
         if (cdn == null || !cdn.startsWith("http")) return null;
         try {
             byte[] data = httpGet(cdn, PROXY_TIMEOUT_MS, PROXY_TIMEOUT_MS);
-            if (data == null || data.length < 64) return null;
+            if (data == null || data.length < 64) {
+                markProxyFailed(id);
+                return null;
+            }
             if (f != null) {
                 try {
                     f.getParentFile().mkdirs();
@@ -206,10 +220,21 @@ final class Skins {
                     L.e("skins: icon cache write failed id=" + id + ": " + t);
                 }
             }
+            synchronized (LOCK) {
+                proxyFailedUntil.remove(id);
+            }
             return data;
         } catch (Throwable t) {
             L.i("skins: cdn proxy miss id=" + id + ": " + t.getClass().getSimpleName());
+            markProxyFailed(id);
             return null;
+        }
+    }
+
+    private static void markProxyFailed(long id) {
+        synchronized (LOCK) {
+            proxyFailedUntil.put(id, Long.valueOf(System.currentTimeMillis()
+                    + PROXY_BACKOFF_MS));
         }
     }
 

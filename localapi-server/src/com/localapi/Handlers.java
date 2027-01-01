@@ -196,7 +196,6 @@ final class Handlers {
         if ("useSuitDecoration".equals(name)) return useSuitDecoration(ctx, store);
         if ("vipDress".equals(name)) return envelope("list", "[]");
         if ("dressResCheck".equals(name)) return envelope("obj", "{\"md5\":\"\",\"update\":false,\"url\":\"\"}");
-        if ("dressCheckResource".equals(name)) return envelope("obj", "{\"needUpdate\":false,\"cdns\":[],\"fileCount\":0,\"fileSize\":0,\"hash\":\"\",\"url\":\"\",\"version\":1}");
         if ("dressBuyOne".equals(name)) return dressBuyOne(ctx, store);
         if ("dressBuyMany".equals(name)) return dressBuyMany(ctx, store);
         if ("dressBuyV2".equals(name)) return dressBuyV2(ctx, store);
@@ -283,7 +282,6 @@ final class Handlers {
         // ---- Phase 5: dispatch bridge (loopback gAddr API shape) + suits + upload ----
         if ("dispatch".equals(name)) return dispatch(ctx, store, false);
         if ("follow".equals(name)) return dispatch(ctx, store, true);
-        if ("gameResInfo".equals(name)) return gameResInfo(ctx, store);
         if ("recordAdsGame".equals(name)) return recordAdsGame(ctx, store);
         if ("shopSuitList".equals(name)) return shopSuitList(ctx, store);
         if ("suitListByIds".equals(name)) return suitListByIds(ctx, store);

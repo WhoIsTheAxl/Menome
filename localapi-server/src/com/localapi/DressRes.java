@@ -182,19 +182,18 @@ final class DressRes {
     /** True once the pack file is present (downloads on first need). */
     static boolean ensurePack(StateStore store) {
         Boolean ok = packOk;
-        if (ok != null) return ok.booleanValue();
+        if (ok == Boolean.TRUE) return true;
         synchronized (LOCK) {
-            if (packOk != null) return packOk.booleanValue();
+            if (packOk == Boolean.TRUE) return true;
             File f = packFile(store);
             if (f.exists() && f.length() >= PACK_MIN_BYTES) {
                 packOk = Boolean.TRUE;
                 L.i("dress: pack present (" + f.length() + " bytes)");
                 return true;
             }
-            // The modified pack ships inside the APK (seeded at boot). We no
-            // longer download from the CDN because the CDN copy has a different
-            // md5 (it lacks the g1008_boy.actor fix) and would be rejected.
-            L.i("dress: seeded pack missing - skins stay on defaults");
+            // Re-check on later calls so a pack that lands after boot (or a
+            // host test that seeds it later) is picked up instead of staying
+            // permanently disabled.
             packOk = Boolean.FALSE;
             return false;
         }

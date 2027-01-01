@@ -59,14 +59,21 @@ final class GameIcons {
     /** Resolve the icon file for a script type (alias + placeholder fallback). */
     static File fileFor(String scriptType) {
         if (scriptType == null || scriptType.isEmpty()) return placeholder();
+        // Strip a trailing extension so cached/extended URLs still resolve to
+        // the right family icon (and so aliases apply regardless of suffix).
+        String key = scriptType;
+        int dot = key.lastIndexOf('.');
+        if (dot > 0 && dot > key.lastIndexOf('/')) {
+            key = key.substring(0, dot);
+        }
         // Aliases take priority so a dedicated icon (e.g. bedwars_icon.png)
         // overrides any stale per-id file that ships in the pack.
-        String alias = ALIASES.get(scriptType);
+        String alias = ALIASES.get(key);
         if (alias != null) {
             File af = find(alias);
             if (af != null) return af;
         }
-        File f = find(scriptType);
+        File f = find(key);
         if (f != null) return f;
         return placeholder();
     }
