@@ -309,17 +309,25 @@ final class MapAssets {
             File mapDir = new File(new File(new File(bundleDir, "maps"), "g1046"), "m1046_2");
             if (!mapDir.isDirectory()) return;
             File mapsDir = mapsDir(store);
-            String zipName = "m1046_2.1700000000004.zip";
+            String zipName = "m1046_2.1700000000005.zip";
             File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
             if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
             if (!zipFile.exists() || zipFile.length() == 0) {
                 try {
-                    File[] fs = mapDir.listFiles();
-                    if (fs == null) return;
+                    // checksums.md5 must list every file in the zip (recursive,
+                    // relative paths); the client compares its line count with
+                    // the number of extracted files and rejects the map on a
+                    // mismatch.
+                    java.util.List<File> allFiles = new java.util.ArrayList<File>();
+                    collectFilesAll(mapDir, allFiles);
+                    java.util.Collections.sort(allFiles, new java.util.Comparator<File>() {
+                        public int compare(File a, File b) {
+                            return relPath(mapDir, a).compareTo(relPath(mapDir, b));
+                        }
+                    });
                     StringBuilder cs = new StringBuilder();
-                    for (File f : fs) {
-                        if (!f.isFile() || "checksums.md5".equals(f.getName())) continue;
-                        cs.append(md5File(f)).append(" *").append(f.getName()).append("\r\n");
+                    for (File f : allFiles) {
+                        cs.append(md5File(f)).append(" *").append(relPath(mapDir, f)).append("\r\n");
                     }
                     java.util.zip.ZipOutputStream zos =
                             new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zipFile));
@@ -409,6 +417,15 @@ final class MapAssets {
                 }
                 zos.closeEntry();
             }
+        }
+    }
+
+    private static void collectFilesAll(File dir, java.util.List<File> out) {
+        File[] ch = dir.listFiles();
+        if (ch == null) return;
+        for (File c : ch) {
+            if (c.isDirectory()) collectFilesAll(c, out);
+            else if (c.isFile() && !"checksums.md5".equals(c.getName())) out.add(c);
         }
     }
 
