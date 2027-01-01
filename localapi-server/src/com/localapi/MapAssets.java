@@ -236,6 +236,20 @@ final class MapAssets {
                             });
                         }
                     }
+                    // Fallback: if no source dir, use any .mca already in mapDir.
+                    if (mcaFiles.isEmpty() && mapDir.isDirectory()) {
+                        File[] mc = mapDir.listFiles();
+                        if (mc != null) {
+                            for (File f : mc) {
+                                if (f.isFile() && f.getName().endsWith(".mca")) mcaFiles.add(f);
+                            }
+                            java.util.Collections.sort(mcaFiles, new java.util.Comparator<File>() {
+                                public int compare(File a, File b) {
+                                    return a.getName().compareTo(b.getName());
+                                }
+                            });
+                        }
+                    }
                     StringBuilder cs = new StringBuilder();
                     for (File f : allFiles) {
                         cs.append(md5File(f)).append(" *").append(relPath(mapDir, f)).append("\r\n");
@@ -305,7 +319,8 @@ final class MapAssets {
                 zos.putNextEntry(de);
                 zos.closeEntry();
                 zipDirContents(c, name, zos);
-            } else if (!"checksums.md5".equals(c.getName())) {
+            } else if (!"checksums.md5".equals(c.getName())
+                    && !c.getName().toLowerCase().endsWith(".mca")) {
                 java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);
                 zos.putNextEntry(e);
                 java.io.FileInputStream in = new java.io.FileInputStream(c);
@@ -326,7 +341,10 @@ final class MapAssets {
         if (ch == null) return;
         for (File c : ch) {
             if (c.isDirectory()) collectFiles(root, c, out);
-            else if (c.isFile() && !"checksums.md5".equals(c.getName())) out.add(c);
+            // Terrain (.mca) is zipped separately from mcaSrcDir, so skip it
+            // here to avoid duplicate zip entries (which crash the zip writer).
+            else if (c.isFile() && !"checksums.md5".equals(c.getName())
+                    && !c.getName().toLowerCase().endsWith(".mca")) out.add(c);
         }
     }
 
@@ -1039,7 +1057,13 @@ final class MapAssets {
             java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
             while (en.hasMoreElements()) {
                 java.util.zip.ZipEntry ze = en.nextElement();
-                if (ze.isDirectory()) continue;
+                // Preserve directory entries too: the client extractor needs
+                // them to create parent folders for files like
+                // GameTip/g1008.csv. Dropping them left those files unwritten.
+                if (ze.isDirectory()) {
+                    entries.put(ze.getName(), new byte[0]);
+                    continue;
+                }
                 java.io.InputStream is = zf.getInputStream(ze);
                 java.io.ByteArrayOutputStream bos =
                         new java.io.ByteArrayOutputStream();
@@ -1096,8 +1120,17 @@ final class MapAssets {
             for (java.util.Map.Entry<String, byte[]> e : entries.entrySet()) {
                 java.util.zip.ZipEntry ze =
                         new java.util.zip.ZipEntry(e.getKey());
+                if (e.getKey().endsWith("/")) {
+                    // Directory entries must be STORED (method 0) with an
+                    // explicit size/crc, matching the original zip; DEFLATED
+                    // empty dirs confuse some extractors.
+                    ze.setMethod(java.util.zip.ZipEntry.STORED);
+                    ze.setSize(0);
+                    ze.setCompressedSize(0);
+                    ze.setCrc(0L);
+                }
                 zos.putNextEntry(ze);
-                zos.write(e.getValue());
+                if (e.getValue().length > 0) zos.write(e.getValue());
                 zos.closeEntry();
             }
             for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
