@@ -504,6 +504,16 @@ more than the pack's 14), `dynamic/*.schematic`, `GameTip/<game>.csv`, `common/`
 
 ### 13.1 The four terrainless primaries — measured, not inferred
 
+> **Correction (v0.0.26):** the official maps pack now carries `m1008_2.1625226508247.zip`
+> and `m1046_2.1625226493856.zip`, each with its own terrain in the pack
+> (`m1008_2` 4 `.mca`, `m1046_2` 2 `.mca`). The runtime bundle ships both official
+> map dirs with that terrain, and Menome serves `g1046` the Hall map `m1046_2`
+> (spawn `initPos: [97.5, 96, 59.5, 180]`) and `g1008` the match map `m1008_2`
+> (`map.yml` mapId 1, `waitPos: [446, 52, 52]`). The earlier claim that `m1046_2`
+> has no terrain and must be routed to `g1008` was wrong and caused the hall
+> void spawn and missing hall NPCs. The notes below describe the older
+> engine-map copy.
+
 **They are not generated from `dynamic/*.schematic`, and it is not a stray missing file: their
 `.mca` terrain is genuinely absent, and their own checksums say so.** Six independent lines of
 evidence, all **[V]**:
@@ -555,7 +565,7 @@ What the comparison gives, map by map:
 | Map | Verified copy available | Its `.mca` | Engine-map `.mca` | Verdict |
 |---|---|---|---|---|
 | `m1008_2` | **same id in the pack** | 2, listed in checksums | 0, none in checksums | terrain missing from this build |
-| `m1046_2` | nearest: pack `m1046` (Hall) | 2, listed in checksums | 0, none in checksums | terrain missing from this build |
+| `m1046_2` | same id in the pack (`m1046_2.zip` + 2 `.mca`) | 2, listed in checksums | 0, none in checksums | terrain now shipped from the pack |
 | `m1061_1` | none in the pack; archive.org `g1061` checked | 0 (archive copy is a different, 10-arena classic `g1008` map, also 0 `.mca`) | 0, none in checksums | terrain missing — no source ships it |
 | `m1062_1` | none in the pack; archive.org `g1062` checked | 0 (same archive copy as `g1061`, also 0 `.mca`) | 0, none in checksums | terrain missing — no source ships it |
 

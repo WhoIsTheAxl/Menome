@@ -43,6 +43,14 @@ Bedwars is a team match on a map pack. The code makes the match shape explicit:
 - **The Bedwars family is four ids** — `g1008` base (engine `90007`), `g1046` hall (port `19131`),
   `g1061` solo, `g1062` duo. Solo and duo differ by *team size*, not by a different rule file.
   `TeamConfig:getTeamCount()` returns `#Teams`, so mode == map == team table. **[V]**
+- **Spawns come from the map files, not the server default.** Hall `m1046_2/config.yml` has
+  `initPos: [97.5, 96, 59.5, 180]`; match `m1008_2/map.yml` mapId 1 has
+  `waitPos: [446, 52, 52]`. The runtime bundle carries the real ServerGame scripts
+  (`Common/base` + `BedWar/main`) and the official map dirs with their `.mca` terrain, so
+  `GameConfig` reads these values and `GameServer:setInitPos` overrides the C++ default
+  `(4, 60, -17)`. Hall NPCs come from the official `m1046_2` map content
+  (`setting/FuncNpc.csv`, `StoreNpc.csv`). **[V]** for the config files; **[I]** for device
+  rendering — verify on a phone.
 - **The spawn/home rectangle is gated on PvP.** `TeamConfig:onPlayerMove` only maintains the
   `inHome` flag while `GameMatch.allowPvp` is true, so "in home" is a PvP-phase concept, not
   geometry. **[V]** for the gate, **[I]** for what the server does with it.

@@ -60,11 +60,14 @@ public final class GameServerManager {
             "libc.so.6", "libm.so.6", "libgcc_s.so.1", "libstdc++.so.6",
             "ld-linux-x86-64.so.2", "libnoatexit.so"};
     private static final String STAGE_VERSION_FILE = "stage-version";
-    private static final String STAGE_VERSION = "g1008-b12"; // + auto sendLoginResult on PlayerLoginEvent (fixes 15s validation timeout)
+    private static final String STAGE_VERSION = "g1008-b13"; // real ServerGame scripts + official m1046_2/m1008_2 maps with terrain
     private static final String ASSET_VERSION_FILE = "asset-version";
 
     private static final Object LOCK = new Object();
     private static Process sProcess;
+    /** Script game the single GameServer is currently configured for:
+     *  "g1046" (BedWars Hall, default) or "g1008" (BedWars match). */
+    private static volatile String sTargetGame = "g1046";
     private static File sBundleDir;
     private static File sLogDir;
     private static boolean sAttempted;
@@ -171,13 +174,47 @@ public final class GameServerManager {
                             64 * 1024 * 1024);
                     untarGz(tar, sBundleDir);
                     writeText(marker, expectedStage);
-                    patchScriptMain();
-                    L.i("gs: bundle staged at " + sBundleDir);
+                        L.i("gs: bundle staged at " + sBundleDir);
                 }
             } catch (Throwable t) {
                 sAttempted = false; // allow retry on a later (non-main) call
                 L.e("gs: ensure failed: " + t);
             }
+        }
+    }
+
+    /**
+     * Point the single GameServer at the requested BedWars script game.
+     * The hall (g1046) is the default at boot; a match dispatch asks for
+     * g1008, which needs the server restarted with the match map config.
+     */
+    public static void prepareForGame(String scriptType) {
+        String target = "g1008";
+        String st = scriptType == null ? "" : scriptType.trim();
+        if ("g1046".equals(st) || "1046".equals(st) || "Bedwars".equalsIgnoreCase(st)) {
+            target = "g1046";
+        }
+        synchronized (LOCK) {
+            boolean same = target.equals(sTargetGame);
+            if (same && (isAlive() || MonitorServer.probe())) return;
+            if (!same && isAlive()) {
+                L.i("gs: switching server target " + sTargetGame + " -> " + target);
+                Process p = sProcess;
+                try {
+                    int op = (int) pid();
+                    if (op > 0) android.os.Process.sendSignal(op, 9);
+                } catch (Throwable ignored) {}
+                try { if (p != null && p.isAlive()) p.destroy(); } catch (Throwable ignored) {}
+                long until = System.currentTimeMillis() + 3000;
+                try {
+                    while (p != null && p.isAlive() && System.currentTimeMillis() < until) {
+                        Thread.sleep(100);
+                    }
+                } catch (InterruptedException ignored) {}
+                try { Thread.sleep(700); } catch (InterruptedException ignored) {}
+            }
+            sTargetGame = target;
+            if (sContext != null) startIfPossible(sContext);
         }
     }
 
@@ -194,7 +231,6 @@ public final class GameServerManager {
                     sBundleDir = new File(context.getFilesDir(), BUNDLE_DIR);
                     sBundleDir.mkdirs();
                 }
-                patchScriptMain();
                 try { extractAssetLibs(context); } catch (Throwable ignored) {}
                 File cfg = new File(sBundleDir, "serverConfig.json");
                 if (bin == null) {
@@ -1103,12 +1139,15 @@ public final class GameServerManager {
         o.put("logdir", sLogDir.getAbsolutePath() + "/");
         o.put("scriptdir", new File(new File(sBundleDir, "scripts"), "BedWar")
                 .getAbsolutePath());
-        o.put("mapdir", new File(new File(new File(sBundleDir, "maps"), "g1008"),
-                "m1008_2").getAbsolutePath() + "/");
-        o.put("id", "g1008");
-        o.put("mapid", "m1008_2");
+        String target = sTargetGame;
+        boolean hall = "g1046".equals(target);
+        String mapId = hall ? "m1046_2" : "m1008_2";
+        o.put("mapdir", new File(new File(new File(sBundleDir, "maps"), target),
+                mapId).getAbsolutePath() + "/");
+        o.put("id", target);
+        o.put("mapid", mapId);
         o.put("name", "BedWar");
-        o.put("gtype", "g1008");
+        o.put("gtype", target);
         o.put("monitoraddr", "127.0.0.1:" + MonitorServer.PORT);
         o.put("maxplayer", 8);
         o.put("isDebug", false);
@@ -1465,26 +1504,9 @@ public final class GameServerManager {
      * that sends the success result (and keeps the normal spawn flow).
      */
     private static void patchScriptMain() {
-        try {
-            if (sBundleDir == null) return;
-            File f = new File(sBundleDir, "scripts/BedWar/ScriptMain.lua");
-            if (!f.exists()) return;
-            String cur = readText(f);
-            if (cur.contains("MENOME_LOGIN_RESULT_PATCH")) return;
-            String patch = "\n\n-- MENOME_LOGIN_RESULT_PATCH\n" +
-                    "pcall(function()\n" +
-                    "  if PlayerLoginEvent and PlayerLoginEvent.registerCallBack then\n" +
-                    "    PlayerLoginEvent.registerCallBack(function(peer, clientInfo, enableIndie, gameTimeToday)\n" +
-                    "      pcall(function() peer:sendLoginResult(true, 0, \"\", 1, 8) end)\n" +
-                    "      return true\n" +
-                    "    end)\n" +
-                    "  end\n" +
-                    "end)\n";
-            writeText(f, cur + patch);
-            L.i("gs: patched ScriptMain.lua for login result");
-        } catch (Throwable t) {
-            L.e("gs: patchScriptMain failed: " + t);
-        }
+        // The runtime bundle now carries the real ServerGame scripts, whose
+        // BaseListener handles PlayerLoginEvent (including the login result).
+        // Appending a second handler would override it and break player spawn.
     }
 
     private static String safeCmd(java.util.List<String> cmd) {

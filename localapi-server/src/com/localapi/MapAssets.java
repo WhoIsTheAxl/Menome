@@ -169,16 +169,11 @@ final class MapAssets {
             }
         }
         if (!mapDir.isDirectory()) return;
-        // Terrain (.mca) for BedWars lives in the bundle's GameSetting tree, not
-        // in the rules-only map dir. Locate it now that the bundle is staged.
+        // The runtime bundle now ships each map's official terrain (.mca)
+        // inside its own map dir; the old shared GameSetting terrain is not
+        // used for BedWars anymore (it was the wrong arena for the hall).
         File mcaSrcDir = null;
-        String[] mcaCandidates = new String[]{
-                "GameSetting/g1001_g1030/BedWar/map",
-                "scripts/GameSetting/g1001_g1030/BedWar/map"};
-        for (String c : mcaCandidates) {
-            File d = new File(bundleDir, c);
-            if (d.isDirectory()) { mcaSrcDir = d; break; }
-        }
+        ensureSyntheticHall(store, bundleDir);
         // Also drop the terrain .mca into the map dir itself so the GameServer
         // (which reads terrain from mapDir) has them, not just the client zip.
         if (mcaSrcDir != null && mapDir.isDirectory()) {
@@ -203,7 +198,7 @@ final class MapAssets {
         synchronized (LOCK) {
             if (byGame != null && byGame.containsKey("g1008")) return;
             File mapsDir = mapsDir(store);
-            String zipName = "m1008_2.1700000000002.zip";
+            String zipName = "m1008_2.1700000000003.zip";
             File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
             if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
             if (!zipFile.exists() || zipFile.length() == 0) {
@@ -307,6 +302,87 @@ final class MapAssets {
         }
     }
 
+    /** Synthetic hall (g1046 / m1046_2) zip from the bundle, terrain included. */
+    private static void ensureSyntheticHall(StateStore store, File bundleDir) {
+        synchronized (LOCK) {
+            if (byGame != null && byGame.containsKey("g1046")) return;
+            File mapDir = new File(new File(new File(bundleDir, "maps"), "g1046"), "m1046_2");
+            if (!mapDir.isDirectory()) return;
+            File mapsDir = mapsDir(store);
+            String zipName = "m1046_2.1700000000004.zip";
+            File zipFile = new File(new File(mapsDir, "sandbox/games/maps"), zipName);
+            if (zipFile.getParentFile() != null) zipFile.getParentFile().mkdirs();
+            if (!zipFile.exists() || zipFile.length() == 0) {
+                try {
+                    File[] fs = mapDir.listFiles();
+                    if (fs == null) return;
+                    StringBuilder cs = new StringBuilder();
+                    for (File f : fs) {
+                        if (!f.isFile() || "checksums.md5".equals(f.getName())) continue;
+                        cs.append(md5File(f)).append(" *").append(f.getName()).append("\r\n");
+                    }
+                    java.util.zip.ZipOutputStream zos =
+                            new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(zipFile));
+                    try {
+                        java.util.zip.ZipEntry ce = new java.util.zip.ZipEntry("checksums.md5");
+                        zos.putNextEntry(ce);
+                        zos.write(cs.toString().getBytes("UTF-8"));
+                        zos.closeEntry();
+                        zipDirContentsAll(mapDir, "", zos);
+                    } finally {
+                        try { zos.close(); } catch (Throwable ignored) {}
+                    }
+                    L.i("maps: synthetic hall zip created (" + zipFile.length() + " bytes)");
+                } catch (Throwable t) {
+                    L.e("maps: synthetic hall zip failed: " + t);
+                    try { zipFile.delete(); } catch (Throwable ignored) {}
+                    return;
+                }
+            }
+            if (!zipFile.exists() || zipFile.length() == 0) return;
+            JSONObject entry = new JSONObject();
+            entry.put("mapId", "m1046_2");
+            entry.put("mapName", "m1046_2");
+            entry.put("zipName", zipName);
+            entry.put("zipKey", "sandbox/games/maps/" + zipName);
+            entry.put("bytes", zipFile.length());
+            entry.put("version", 1);
+            entry.put("tsMs", 1700000000000L);
+            if (byGame == null) byGame = new java.util.HashMap<String, JSONObject>();
+            byGame.put("g1046", entry);
+            if (byKey == null) byKey = new java.util.HashMap<String, File>();
+            byKey.put("sandbox/games/maps/" + zipName, zipFile);
+            L.i("maps: synthetic hall entry registered (g1046)");
+        }
+    }
+
+    private static void zipDirContentsAll(File dir, String prefix,
+            java.util.zip.ZipOutputStream zos) throws Exception {
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File c : children) {
+            String name = prefix.isEmpty() ? c.getName() : (prefix + "/" + c.getName());
+            if (c.isDirectory()) {
+                java.util.zip.ZipEntry de = new java.util.zip.ZipEntry(name + "/");
+                zos.putNextEntry(de);
+                zos.closeEntry();
+                zipDirContentsAll(c, name, zos);
+            } else if (!"checksums.md5".equals(c.getName())) {
+                java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);
+                zos.putNextEntry(e);
+                java.io.FileInputStream in = new java.io.FileInputStream(c);
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+                } finally {
+                    in.close();
+                }
+                zos.closeEntry();
+            }
+        }
+    }
+
     private static void zipDirContents(File dir, String prefix,
             java.util.zip.ZipOutputStream zos) throws Exception {
         File[] children = dir.listFiles();
@@ -395,14 +471,6 @@ final class MapAssets {
             return null;
         }
         String key = scriptType.trim();
-        // Bed Wars Hall (g1046) reuses the BedWars match map (g1008 / m1008_2)
-        // as its world: m1046_2 ships hall config only (no terrain/world), so
-        // serving it gives an empty void. Route the hall to the terrain-rich
-        // g1008 bundle instead.
-        if ("g1046".equals(key) || "1046".equals(key)
-                || "Bedwars".equalsIgnoreCase(key)) {
-            key = "g1008";
-        }
         JSONObject entry = g.get(key);
 
         if (entry == null && !key.startsWith("g") && key.matches("[0-9]+")) {
@@ -475,9 +543,6 @@ final class MapAssets {
     }
 
     private static String resolveHallScript(String key) {
-        if ("g1046".equals(key) || "1046".equals(key) || "Bedwars".equalsIgnoreCase(key)) {
-            return "g1008";
-        }
         if ("g1042".equals(key) || "1042".equals(key)) {
             return "g1043";
         }
@@ -998,8 +1063,20 @@ final class MapAssets {
 
     private static void augmentBedWarsTerrainLocked(StateStore store,
             Map<String, JSONObject> perGame, Map<String, File> byKey) throws Exception {
-        JSONObject entry = (perGame == null) ? null : perGame.get("g1008");
+        if (perGame == null) return;
+        // Both the BedWars match (g1008 / m1008_2) and the Hall
+        // (g1046 / m1046_2) have their own official map zip and .mca terrain.
+        augmentBedWarsTerrainOne(store, perGame, byKey, "g1008");
+        augmentBedWarsTerrainOne(store, perGame, byKey, "g1046");
+    }
+
+    private static void augmentBedWarsTerrainOne(StateStore store,
+            Map<String, JSONObject> perGame, Map<String, File> byKey, String gameId)
+            throws Exception {
+        JSONObject entry = perGame.get(gameId);
         if (entry == null) return;
+        String mapId = entry.optString("mapId", "");
+        if (mapId.isEmpty()) return;
         String zipName = entry.optString("zipName", "");
         if (zipName.isEmpty()) return;
         File mapsDir = mapsDir(store);
@@ -1014,18 +1091,18 @@ final class MapAssets {
         // Collect m1008_2 .mca keys.
         java.util.List<String> mcaKeys = new java.util.ArrayList<String>();
         for (String k : byKey.keySet()) {
-            if (!k.startsWith("sandbox/games/maps/m1008_2.")) continue;
+            if (!k.startsWith("sandbox/games/maps/" + mapId + ".")) continue;
             if (!k.endsWith(".mca")) continue;
             mcaKeys.add(k);
         }
         if (mcaKeys.isEmpty()) {
-            // Fallback: scan the maps dir for any m1008_2 .mca files.
+            // Fallback: scan the maps dir for any <mapId> .mca files.
             File scanDir = new File(mapsDir, "sandbox/games/maps");
             if (scanDir.isDirectory()) {
                 File[] fs = scanDir.listFiles();
                 if (fs != null) {
                     for (File f : fs) {
-                        if (f.isFile() && f.getName().startsWith("m1008_2.")
+                        if (f.isFile() && f.getName().startsWith(mapId + ".")
                                 && f.getName().endsWith(".mca")) {
                             String k = "sandbox/games/maps/" + f.getName();
                             if (!byKey.containsKey(k)) byKey.put(k, f);
@@ -1184,7 +1261,7 @@ final class MapAssets {
         // map dir so the server (which reads terrain from mapDir) has them.
         try {
             File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
-            File serverMapDir = new File(new File(new File(bundleDir, "maps"), "g1008"), "m1008_2");
+            File serverMapDir = new File(new File(new File(bundleDir, "maps"), gameId), mapId);
             if (serverMapDir.isDirectory() || serverMapDir.mkdirs()) {
                 for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
                     File dst = new File(serverMapDir, e.getKey());
@@ -1195,7 +1272,7 @@ final class MapAssets {
                 }
             }
         } catch (Throwable ignored) {}
-        L.i("maps: augmented bedwars zip with " + mcaData.size()
+        L.i("maps: augmented " + gameId + " zip with " + mcaData.size()
                 + " mca (" + origZip.length() + " bytes)");
     }
 

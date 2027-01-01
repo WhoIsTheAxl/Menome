@@ -350,8 +350,10 @@ runs the x86_64 GameServer through it, started and managed by `GameServerManager
   `miniGameToken`, which returns a token object with `downloadUrl=""` and
   `mapName` echoing the (empty) query. Fixed: new `Handlers.miniGameMap`
   returns `mapName = entry.mapId` and `downloadUrl = MapAssets.durlFor(entry)`
-  from the same map index as dispatch (`g1046` resolves to the served BedWars
-  bundle); logs `MAP_GAME_MAP`. **[V] for the code path and empty values in the
+  from the same map index as dispatch (`g1046` serves the hall map `m1046_2`,
+  `g1008` serves the match map `m1008_2`; the single GameServer switches its
+  mapdir/id/gtype before a dispatch via `GameServerManager.prepareForGame`);
+  logs `MAP_GAME_MAP`. **[V] for the code path and empty values in the
   log; [I] for device run of the fix.**
 - `mapExistsAndValid root dir is missing : /storage/emulated/0/SandBoxOL/BlockMan/map/`
   is expected on first run (no map downloaded yet); the download creates the
