@@ -377,6 +377,14 @@ final class MapAssets {
             return null;
         }
         String key = scriptType.trim();
+        // Bed Wars Hall (g1046) reuses the BedWars match map (g1008 / m1008_2)
+        // as its world: m1046_2 ships hall config only (no terrain/world), so
+        // serving it gives an empty void. Route the hall to the terrain-rich
+        // g1008 bundle instead.
+        if ("g1046".equals(key) || "1046".equals(key)
+                || "Bedwars".equalsIgnoreCase(key)) {
+            key = "g1008";
+        }
         JSONObject entry = g.get(key);
 
         if (entry == null && !key.startsWith("g") && key.matches("[0-9]+")) {
