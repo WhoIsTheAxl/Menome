@@ -555,6 +555,13 @@ final class MapAssets {
                     + " mapsDir=" + mapsDir(store).getAbsolutePath());
             return null;
         }
+        // Recover a file deleted by a failed in-place augmentation.
+        if ((!f.exists() || !f.isFile() || f.length() == 0) && f.getParentFile() != null) {
+            File bak = new File(f.getAbsolutePath() + ".bak");
+            if (bak.exists() && bak.length() > 0) {
+                try { bak.renameTo(f); } catch (Throwable ignored) {}
+            }
+        }
         if (!f.exists() || !f.isFile() || f.length() == 0) {
             L.e("MAP_FILE_INVALID key=" + key + " path=" + f.getAbsolutePath()
                     + " exists=" + f.exists() + " file=" + f.isFile()
@@ -731,7 +738,13 @@ final class MapAssets {
                 } else if (type == '0' || type == 0) { // regular file
                     File out = new File(dir, name);
                     if (out.getParentFile() != null) out.getParentFile().mkdirs();
-                    if (out.exists() && out.length() == size) {
+                    // Idempotent re-extract. The BedWars map zip is later
+                    // augmented in place with terrain (.mca) and becomes
+                    // larger than the pack's original entry, so a size-only
+                    // check would re-extract the terrain-less original and
+                    // clobber the augmented zip. Treat a zip that already
+                    // carries .mca terrain as up-to-date as well.
+                    if (out.exists() && (out.length() == size || zipHasMca(out))) {
                         skipFully(in, size); // idempotent re-extract
                     } else {
                         FileOutputStream fos = new FileOutputStream(out);
@@ -947,12 +960,38 @@ final class MapAssets {
      */
     private static void augmentBedWarsTerrain(StateStore store,
             Map<String, JSONObject> perGame, Map<String, File> byKey) throws Exception {
+        // Cross-process guard: several app processes can boot at once and
+        // each runs loadIndex/augment. Without this they race on the same
+        // zip and one deletes it while another is mid-write, leaving the
+        // file missing or zero bytes (which breaks the client download).
+        File mapsDir0 = mapsDir(store);
+        mapsDir0.mkdirs();
+        File augLockFile = new File(mapsDir0, "maps-augment.lock");
+        FileOutputStream augLockOut = new FileOutputStream(augLockFile);
+        java.nio.channels.FileLock augLock = null;
+        try {
+            augLock = augLockOut.getChannel().lock();
+            augmentBedWarsTerrainLocked(store, perGame, byKey);
+        } finally {
+            try { if (augLock != null) augLock.release(); } catch (Throwable ignored) {}
+            try { augLockOut.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void augmentBedWarsTerrainLocked(StateStore store,
+            Map<String, JSONObject> perGame, Map<String, File> byKey) throws Exception {
         JSONObject entry = (perGame == null) ? null : perGame.get("g1008");
         if (entry == null) return;
         String zipName = entry.optString("zipName", "");
         if (zipName.isEmpty()) return;
         File mapsDir = mapsDir(store);
         File origZip = new File(mapsDir, "sandbox/games/maps/" + zipName);
+        // Recover a zip deleted by a previous failed augmentation attempt.
+        File recoveryBackup = new File(origZip.getParentFile(), origZip.getName() + ".bak");
+        if ((!origZip.exists() || origZip.length() == 0) && recoveryBackup.exists()
+                && recoveryBackup.length() > 0) {
+            try { recoveryBackup.renameTo(origZip); } catch (Throwable ignored) {}
+        }
         if (!origZip.exists() || origZip.length() == 0) return;
         // Collect m1008_2 .mca keys.
         java.util.List<String> mcaKeys = new java.util.ArrayList<String>();
@@ -1071,9 +1110,43 @@ final class MapAssets {
         } finally {
             try { zos.close(); } catch (Throwable ignored) {}
         }
-        // Replace original.
-        if (origZip.exists()) origZip.delete();
-        tmpZip.renameTo(origZip);
+        // Replace original safely: never leave the zip missing. Back up the
+        // existing file first, then swap; restore the backup if the swap fails.
+        File backup = new File(origZip.getParentFile(), origZip.getName() + ".bak");
+        if (backup.exists()) try { backup.delete(); } catch (Throwable ignored) {}
+        boolean replaced = false;
+        try {
+            if (origZip.exists()) {
+                if (!origZip.renameTo(backup)) {
+                    // rename failed; fall back to copy+delete
+                    try {
+                        java.io.FileInputStream in = new java.io.FileInputStream(origZip);
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(backup);
+                        try {
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        } finally { in.close(); out.close(); }
+                        origZip.delete();
+                    } catch (Throwable t) {
+                        throw new IOException("backup failed: " + t);
+                    }
+                }
+            }
+            if (!tmpZip.renameTo(origZip)) {
+                // swap failed: restore backup and abort (keep original intact)
+                try { if (backup.exists()) backup.renameTo(origZip); } catch (Throwable ignored) {}
+                throw new IOException("rename tmp->orig failed");
+            }
+            replaced = true;
+        } finally {
+            if (replaced) {
+                try { if (backup.exists()) backup.delete(); } catch (Throwable ignored) {}
+            }
+        }
+        if (!origZip.exists() || origZip.length() == 0) {
+            // Last-resort restore from backup.
+            try { if (backup.exists() && backup.length() > 0) backup.renameTo(origZip); } catch (Throwable ignored) {}
+        }
         // Also drop the terrain .mca (plain names) into the GameServer bundle's
         // map dir so the server (which reads terrain from mapDir) has them.
         try {
@@ -1091,6 +1164,25 @@ final class MapAssets {
         } catch (Throwable ignored) {}
         L.i("maps: augmented bedwars zip with " + mcaData.size()
                 + " mca (" + origZip.length() + " bytes)");
+    }
+
+    /** True if the given zip already contains at least one .mca terrain entry. */
+    private static boolean zipHasMca(File f) {
+        if (f == null || !f.exists() || f.length() == 0) return false;
+        java.util.zip.ZipFile zf = null;
+        try {
+            zf = new java.util.zip.ZipFile(f);
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+            while (en.hasMoreElements()) {
+                if (en.nextElement().getName().toLowerCase().endsWith(".mca")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try { if (zf != null) zf.close(); } catch (Throwable ignored) {}
+        }
+        return false;
     }
 
     private static void atomicallyWrite(File file, byte[] data) throws Exception {
