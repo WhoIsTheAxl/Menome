@@ -104,6 +104,7 @@ final class GameCatalog {
         // hall traits (isLobby + realPlayGameList + hall display names) are
         // applied to any catalog missing them — fresh seeds AND stores from
         // earlier versions (idempotent, checked per game).
+        if (ensureGameIds(root)) dirty = true;
         if (ensureHalls(root)) dirty = true;
         if (ensureCovers(root)) dirty = true;
         // migration: pre-ScriptSetting catalogs (fake ids/names, engine-1
@@ -401,6 +402,39 @@ final class GameCatalog {
         return dirty;
     }
 
+    /**
+     * Each catalog game's gameId must equal its scriptType ("g1046"), as in the
+     * live API: the client uses it as the engine gameType. Idempotent migration
+     * for catalogs persisted with the numeric form.
+     */
+    private static boolean ensureGameIds(JSONObject root) {
+        JSONArray games = root.optJSONArray("games");
+        if (games == null) return false;
+        boolean dirty = false;
+        for (int i = 0; i < games.length(); i++) {
+            JSONObject g = games.optJSONObject(i);
+            if (g == null) continue;
+            if (fixGameId(g)) dirty = true;
+            JSONArray list = g.optJSONArray("realPlayGameList");
+            if (list != null) {
+                for (int j = 0; j < list.length(); j++) {
+                    JSONObject sub = list.optJSONObject(j);
+                    if (sub != null && fixGameId(sub)) dirty = true;
+                }
+            }
+        }
+        if (dirty) L.i("catalog: g-prefixed game ids applied");
+        return dirty;
+    }
+
+    private static boolean fixGameId(JSONObject g) {
+        String script = g.optString("scriptType", "");
+        if (!script.matches("g[0-9]+")) return false;
+        if (script.equals(g.optString("gameId", ""))) return false;
+        g.put("gameId", script);
+        return true;
+    }
+
     private static boolean isHidden(String script) {
         if (script == null || script.isEmpty()) return false;
         for (String id : HIDDEN_IDS.split(",")) {
@@ -501,7 +535,12 @@ final class GameCatalog {
             }
             long gameId = Long.parseLong(scriptType.substring(1));
             JSONObject g = new JSONObject();
-            g.put("gameId", String.valueOf(gameId));
+            // The live API uses the g-prefixed id ("g1046"); the client passes
+            // this value as the engine gameType, and ScriptSetting.csv / the
+            // game's client resources are keyed by the g-form. A numeric id
+            // made the engine skip the game's resource group (no HUD) and its
+            // client Lua plugin.
+            g.put("gameId", scriptType);
             String title = displayName(name);
             g.put("gameTitle", title);
             g.put("gameName", title);
@@ -784,11 +823,15 @@ final class GameCatalog {
 
     /** Find one game by its string id ("" -tolerant). */
     static synchronized JSONObject byId(StateStore store, String gameId) {
-        if (gameId == null) return null;
+        if (gameId == null || gameId.isEmpty()) return null;
+        String gForm = gameId.startsWith("g") ? gameId : ("g" + gameId);
         JSONArray gs = games(store);
         for (int i = 0; i < gs.length(); i++) {
             JSONObject g = gs.optJSONObject(i);
-            if (g != null && gameId.equals(g.optString("gameId"))) return g;
+            if (g == null) continue;
+            if (gameId.equals(g.optString("gameId"))
+                    || gForm.equals(g.optString("gameId"))
+                    || gForm.equals(g.optString("scriptType"))) return g;
         }
         return null;
     }

@@ -1130,21 +1130,12 @@ final class MapAssets {
                 }
             }
         }
-        if (mcaKeys.isEmpty()) return;
         java.util.Collections.sort(mcaKeys);
-        // If the zip already contains .mca terrain, nothing to do.
-        boolean alreadyHasMca = false;
-        java.util.zip.ZipFile checkZf = new java.util.zip.ZipFile(origZip);
-        try {
-            java.util.Enumeration<? extends java.util.zip.ZipEntry> cen = checkZf.entries();
-            while (cen.hasMoreElements()) {
-                if (cen.nextElement().getName().endsWith(".mca")) { alreadyHasMca = true; break; }
-            }
-        } finally { checkZf.close(); }
-        if (alreadyHasMca) return;
-        // Read original zip entries.
+        // Read the zip entries first: terrain (.mca) and the hall spawn fix
+        // may each be needed separately.
         java.util.Map<String, byte[]> entries =
                 new java.util.LinkedHashMap<String, byte[]>();
+        boolean hasMca = false;
         String origChecksums = "";
         java.util.zip.ZipFile zf = new java.util.zip.ZipFile(origZip);
         try {
@@ -1158,6 +1149,7 @@ final class MapAssets {
                     entries.put(ze.getName(), new byte[0]);
                     continue;
                 }
+                if (ze.getName().toLowerCase().endsWith(".mca")) hasMca = true;
                 java.io.InputStream is = zf.getInputStream(ze);
                 java.io.ByteArrayOutputStream bos =
                         new java.io.ByteArrayOutputStream();
@@ -1174,33 +1166,50 @@ final class MapAssets {
         } finally {
             zf.close();
         }
-        // Build new checksums: original + one line per .mca (plain name).
-        StringBuilder cs = new StringBuilder();
-        if (origChecksums != null && !origChecksums.isEmpty()) {
-            cs.append(origChecksums);
-            if (!origChecksums.endsWith("\n")) cs.append("\r\n");
+        // Hall (g1046) config.yml has a stale initPos (97.5, 96, 59.5) that
+        // sits in empty chunks; the real hall island is near 1700, 94, -580.
+        boolean configPatched = false;
+        if ("g1046".equals(gameId)) {
+            byte[] cfg = entries.get("config.yml");
+            if (cfg != null) {
+                String txt = new String(cfg, "UTF-8");
+                String fixed = fixHallInitPos(txt);
+                if (!fixed.equals(txt)) {
+                    entries.put("config.yml", fixed.getBytes("UTF-8"));
+                    configPatched = true;
+                }
+            }
         }
         java.util.Map<String, byte[]> mcaData =
                 new java.util.LinkedHashMap<String, byte[]>();
-        for (String key : mcaKeys) {
-            File mf = byKey.get(key);
-            if (mf == null || !mf.exists()) continue;
-            byte[] data = slurpBin(mf);
-            String rest = key.substring("sandbox/games/maps/".length());
-            int ri = rest.indexOf(".r.");
-            String plain = (ri >= 0) ? rest.substring(ri + 1) : mf.getName();
-            if (!plain.endsWith(".mca")) plain = plain + ".mca";
-            mcaData.put(plain, data);
-            java.security.MessageDigest md =
-                    java.security.MessageDigest.getInstance("MD5");
-            md.update(data);
-            StringBuilder hex = new StringBuilder();
-            for (byte b : md.digest()) {
-                hex.append(String.format("%02x", b & 0xff));
+        if (!hasMca) {
+            for (String key : mcaKeys) {
+                File mf = byKey.get(key);
+                if (mf == null || !mf.exists()) continue;
+                byte[] data = slurpBin(mf);
+                String rest = key.substring("sandbox/games/maps/".length());
+                int ri = rest.indexOf(".r.");
+                String plain = (ri >= 0) ? rest.substring(ri + 1) : mf.getName();
+                if (!plain.endsWith(".mca")) plain = plain + ".mca";
+                mcaData.put(plain, data);
             }
-            cs.append(hex.toString()).append(" *").append(plain).append("\r\n");
         }
-        if (mcaData.isEmpty()) return;
+        if (!hasMca && mcaData.isEmpty()) return;
+        if (hasMca && !configPatched) {
+            copyMcasToBundle(store, gameId, mapId, mcaFilesFromEntries(entries));
+            return;
+        }
+        // Build fresh checksums for every file (config.yml changed, or new
+        // .mca entries were added), matching the client's md5sum format.
+        StringBuilder cs = new StringBuilder();
+        for (java.util.Map.Entry<String, byte[]> e : entries.entrySet()) {
+            if (e.getKey().endsWith("/") || e.getValue().length == 0) continue;
+            cs.append(md5Bytes(e.getValue())).append(" *").append(e.getKey()).append("\r\n");
+        }
+        for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
+            cs.append(md5Bytes(e.getValue())).append(" *").append(e.getKey()).append("\r\n");
+        }
+        if (cs.length() == 0) return;
         // Write augmented zip to a temp file, then replace original.
         File tmpZip = new File(origZip.getParentFile(), origZip.getName() + ".tmp");
         java.util.zip.ZipOutputStream zos =
@@ -1212,6 +1221,9 @@ final class MapAssets {
             zos.write(cs.toString().getBytes("UTF-8"));
             zos.closeEntry();
             for (java.util.Map.Entry<String, byte[]> e : entries.entrySet()) {
+                if (e.getKey().endsWith("/") && e.getValue().length == 0) {
+                    // keep the directory entry
+                }
                 java.util.zip.ZipEntry ze =
                         new java.util.zip.ZipEntry(e.getKey());
                 if (e.getKey().endsWith("/")) {
@@ -1274,13 +1286,20 @@ final class MapAssets {
             // Last-resort restore from backup.
             try { if (backup.exists() && backup.length() > 0) backup.renameTo(origZip); } catch (Throwable ignored) {}
         }
-        // Also drop the terrain .mca (plain names) into the GameServer bundle's
-        // map dir so the server (which reads terrain from mapDir) has them.
+        // Also drop the terrain .mca (plain names) and the patched config.yml
+        // into the GameServer bundle's map dir so the server (which reads them
+        // from mapDir) has the corrected spawn and terrain.
         try {
             File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
             File serverMapDir = new File(new File(new File(bundleDir, "maps"), gameId), mapId);
             if (serverMapDir.isDirectory() || serverMapDir.mkdirs()) {
-                for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
+                java.util.Map<String, byte[]> put = new java.util.LinkedHashMap<String, byte[]>();
+                put.putAll(mcaData);
+                if (configPatched) {
+                    byte[] cfg = entries.get("config.yml");
+                    if (cfg != null) put.put("config.yml", cfg);
+                }
+                for (java.util.Map.Entry<String, byte[]> e : put.entrySet()) {
                     File dst = new File(serverMapDir, e.getKey());
                     if (!dst.exists() || dst.length() != e.getValue().length) {
                         java.io.FileOutputStream fos = new java.io.FileOutputStream(dst);
@@ -1290,7 +1309,68 @@ final class MapAssets {
             }
         } catch (Throwable ignored) {}
         L.i("maps: augmented " + gameId + " zip with " + mcaData.size()
-                + " mca (" + origZip.length() + " bytes)");
+                + " mca, configPatched=" + configPatched
+                + " (" + origZip.length() + " bytes)");
+    }
+
+    /** Correct hall spawn: the real island is near 1702, 93, -580. */
+    private static String fixHallInitPos(String yml) {
+        String want = "initPos: [1702.5, 95, -580.5, 180]";
+        String[] lines = yml.split("\n", -1);
+        boolean done = false;
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i];
+            String t = l.trim();
+            if (!done && t.startsWith("initPos:")) {
+                int lead = l.indexOf("initPos:");
+                lines[i] = l.substring(0, lead) + want
+                        + (l.endsWith("\r") ? "\r" : "");
+                done = true;
+            }
+        }
+        if (!done) return yml;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(lines[i]);
+        }
+        return sb.toString();
+    }
+
+    private static String md5Bytes(byte[] data) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        md.update(data);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    private static java.util.Map<String, byte[]> mcaFilesFromEntries(
+            java.util.Map<String, byte[]> entries) {
+        java.util.Map<String, byte[]> out =
+                new java.util.LinkedHashMap<String, byte[]>();
+        for (java.util.Map.Entry<String, byte[]> e : entries.entrySet()) {
+            if (!e.getKey().endsWith("/") && e.getKey().toLowerCase().endsWith(".mca")) {
+                out.put(e.getKey(), e.getValue());
+            }
+        }
+        return out;
+    }
+
+    private static void copyMcasToBundle(StateStore store, String gameId, String mapId,
+            java.util.Map<String, byte[]> mcaData) {
+        try {
+            File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
+            File serverMapDir = new File(new File(new File(bundleDir, "maps"), gameId), mapId);
+            if (!serverMapDir.isDirectory() && !serverMapDir.mkdirs()) return;
+            for (java.util.Map.Entry<String, byte[]> e : mcaData.entrySet()) {
+                File dst = new File(serverMapDir, e.getKey());
+                if (!dst.exists() || dst.length() != e.getValue().length) {
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(dst);
+                    try { fos.write(e.getValue()); } finally { fos.close(); }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     /** True if the given zip already contains at least one .mca terrain entry. */

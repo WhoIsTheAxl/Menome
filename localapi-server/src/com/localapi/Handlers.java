@@ -1101,6 +1101,7 @@ final class Handlers {
         out.put("dispUrl", LOCAL_BASE_URL);
         out.put("croomid", croomId);
         out.put("gameType", engineType);
+        out.put("type", engineType);
         out.put("mid", mapName.isEmpty()
                 ? (defaultMap.isEmpty()
                         ? String.valueOf(1000 + (Math.abs(gameType.hashCode()) % 9000))
