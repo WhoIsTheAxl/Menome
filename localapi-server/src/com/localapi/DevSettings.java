@@ -199,7 +199,17 @@ public final class DevSettings {
                 @Override
                 public void onClick(View v) {
                     L.i("devsettings: developer row tapped");
-                    BmUI.openTemplate(a, null, "Developer");
+                    try {
+                        // SettingFragment is only used as the host view; the
+                        // Developer screen replaces its content on resume.
+                        Class<?> host = Class.forName(
+                                "com.sandboxol.blockymods.e.b.ia.k");
+                        BmUI.openTemplate(a, host, "Developer");
+                    } catch (Throwable t) {
+                        L.w("devsettings: open developer screen failed: " + t);
+                        BmUI.dialog(a, "Developer",
+                                "Could not open developer screen: " + t);
+                    }
                 }
             });
 

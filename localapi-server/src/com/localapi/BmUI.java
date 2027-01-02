@@ -311,8 +311,12 @@ final class BmUI {
     }
 
     /** Open a Blockman TemplateActivity screen via reflection. */
-    static void openTemplate(Activity a, Class fragmentClass, String title) {
-        if (a == null || fragmentClass == null) return;
+    static void openTemplate(final Activity a, final Class fragmentClass,
+                             final String title) {
+        if (a == null || fragmentClass == null) {
+            L.w("BmUI: openTemplate needs an activity and fragment class");
+            return;
+        }
         if (!Helper.isMainThread()) {
             Helper.runOnMainThread(new Runnable() {
                 @Override
@@ -323,8 +327,13 @@ final class BmUI {
             return;
         }
         try {
-            Helper.invokeStatic("com.sandboxol.center.utils.TemplateUtils", "startTemplate",
-                    a, fragmentClass, title == null ? "" : title);
+            Class<?> tu = Class.forName(
+                    "com.sandboxol.center.utils.TemplateUtils");
+            java.lang.reflect.Method m = tu.getMethod("startTemplate",
+                    Context.class, Class.class, String.class);
+            m.invoke(null, a, fragmentClass, title == null ? "" : title);
+            L.i("BmUI: opened template " + fragmentClass.getName()
+                    + " title=" + title);
         } catch (Throwable t) {
             L.w("BmUI: openTemplate failed: " + t);
         }

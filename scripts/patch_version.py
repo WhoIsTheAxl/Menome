@@ -10,9 +10,12 @@ Writes:
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
 
 
 def detect_version() -> str:
@@ -63,32 +66,93 @@ def main() -> int:
             new_text = re.sub(
                 r'(<string name="appName">).*?(</string>)',
                 r'\g<1>Menome\g<2>', text)
-            new_text = new_text.replace("BlockMan Go", "Menome")
-            new_text = new_text.replace("Blockman GO", "Menome")
+            for old in ("BlockMan Go", "Blockman GO", "BlockMan GO", "Blockman Go"):
+                new_text = new_text.replace(old, "Menome")
             if new_text != text:
                 strings_path.write_text(new_text, encoding="utf-8")
                 print("rebranded appName in " + str(strings_path))
         except Exception as e:
             print("WARN: strings patch failed for " + str(strings_path) + ": " + str(e))
 
-    # Loading screen hardcoded client version.
-    for smali_path in root.rglob("o.smali"):
-        if "p017p" not in str(smali_path):
-            continue
+    # Loading screen hardcoded client version (const-string, not only o.smali).
+    patched_version = 0
+    const_re = re.compile(
+        r'(const-string(?:/jumbo)?\s+[vp]\d+,\s*")(1\.24\.4)(")')
+    for smali_path in root.rglob("*.smali"):
         try:
             text = smali_path.read_text(encoding="utf-8", errors="ignore")
-            new_text = text.replace('"1.24.4"', '"' + ver + '"')
-            if new_text != text:
+            if '"1.24.4"' not in text:
+                continue
+            new_text, n = const_re.subn(
+                lambda m: m.group(1) + ver + m.group(3), text)
+            if n:
                 smali_path.write_text(new_text, encoding="utf-8")
-                print("patched loading version in " + str(smali_path))
+                patched_version += n
+                print("patched %d loading version string(s) in %s" % (n, smali_path))
         except Exception as e:
             print("WARN: smali version patch failed: " + str(e))
+    if patched_version == 0:
+        print("WARN: no hardcoded 1.24.4 const-string found in smali")
 
-    # Any remaining "BlockMan Go" text in layouts.
+    # Blockman Go logo is baked into images, not only strings. Replace the
+    # loading-screen images with the Menome branding assets.
+    branding = REPO / "assets" / "branding"
+    logo = branding / "ic_bmg_logo.webp"
+    loading = branding / "gameloading.png"
+    image_targets = []
+    if logo.is_file():
+        for p in root.rglob("ic_bmg_logo.*"):
+            image_targets.append((p, logo))
+    if loading.is_file():
+        for p in root.rglob("gameloading.png"):
+            image_targets.append((p, loading))
+    if branding.is_dir():
+        for p in list(root.rglob("ic_bmg_logo.*")):
+            if p.suffix.lower() == ".webp":
+                image_targets.append((p, logo))
+    done = set()
+    for dst, src in image_targets:
+        try:
+            if not src.is_file() or dst in done:
+                continue
+            shutil.copyfile(src, dst)
+            done.add(dst)
+            print("replaced loading image %s" % dst.relative_to(root))
+        except Exception as e:
+            print("WARN: branding image patch failed for %s: %s" % (dst, e))
+
+    # The animated start banner still draws the old logo. Hide the SVGA
+    # banner so the loading screen shows the Menome logo and background only.
+    svga_re = re.compile(
+        r'<com\.opensource\.svgaplayer\.SVGAImageView\b[^>]*>')
+    for xml_path in root.rglob("fragment_refresh_data.xml"):
+        try:
+            text = xml_path.read_text(encoding="utf-8", errors="ignore")
+            def hide_banner(m):
+                tag = m.group(0)
+                if ("iv_banner" not in tag and "7F0902AD" not in tag
+                        and "7f0902ad" not in tag):
+                    return tag
+                if "android:visibility" in tag:
+                    return re.sub(r'android:visibility="[^"]*"',
+                                  'android:visibility="gone"', tag, count=1)
+                if tag.endswith("/>"):
+                    return tag[:-2].rstrip() + ' android:visibility="gone" />'
+                return tag[:-1].rstrip() + ' android:visibility="gone" >'
+            new_text = svga_re.sub(hide_banner, text)
+            if new_text != text:
+                xml_path.write_text(new_text, encoding="utf-8")
+                print("hid branded start banner in " + str(xml_path))
+        except Exception as e:
+            print("WARN: start banner patch failed: " + str(e))
+
+    # Any remaining "Blockman Go" text in layouts and XML.
     for xml_path in root.rglob("*.xml"):
         try:
             text = xml_path.read_text(encoding="utf-8", errors="ignore")
-            new_text = text.replace("BlockMan Go", "Menome")
+            new_text = text
+            for old in ("BlockMan Go", "Blockman GO", "BlockMan GO", "Blockman Go"):
+                new_text = new_text.replace(old, "Menome")
             if new_text != text:
                 xml_path.write_text(new_text, encoding="utf-8")
         except Exception:

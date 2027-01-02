@@ -82,23 +82,38 @@ public final class DeveloperMenu {
     }
 
     public static void populate(final Activity activity) {
+        populate(activity, 0);
+    }
+
+    private static void populate(final Activity activity, final int attempt) {
         if (activity == null) return;
+        if (attempt > 15) {
+            L.w("devmenu: no container for developer screen after retries");
+            return;
+        }
         try {
             if (!Helper.isMainThread()) {
                 Helper.runOnMainThread(new Runnable() {
                     @Override
                     public void run() {
-                        populate(activity);
+                        populate(activity, attempt);
                     }
                 });
                 return;
             }
-            ViewGroup container = BmUI.findContainer(activity);
+            final ViewGroup container = BmUI.findContainer(activity);
             if (container == null) {
-                L.w("devmenu: no container for developer screen");
+                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        populate(activity, attempt + 1);
+                    }
+                }, 120);
                 return;
             }
             if (container.findViewWithTag("devmenu_root") != null) return;
+            // Remove the host fragment rows so Developer is its own screen.
+            container.removeAllViews();
             LinearLayout root = new LinearLayout(activity);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setTag("devmenu_root");
