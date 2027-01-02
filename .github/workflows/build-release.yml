@@ -69,17 +69,16 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="wip-${GITHUB_RUN_NUMBER}"
           fi
-          # Keep a single "latest" build per push: overwrite instead of
-          # accumulating one release per run.
+          # Update the single v0.0.40 release instead of creating a new one.
           VER="${{ steps.version.outputs.version }}"
-          gh release create latest --title "Menome v${VER} (latest)" \
-            --notes "Automated build v${VER} (client API rewired to the embedded loopback server)." \
-            --prerelease 2>/dev/null || true
-          gh release edit latest --title "Menome v${VER} (latest)" \
-            --notes "Automated build v${VER} (client API rewired to the embedded loopback server)."
-          gh release upload latest dist/Menome-localapi.apk --clobber
+          gh release edit v0.0.40 \
+            --notes "Automated build v${VER} (client API rewired to the embedded loopback server)." || \
+            gh release create v0.0.40 --title "V0.0.40" \
+              --notes "Automated build v${VER} (client API rewired to the embedded loopback server)." \
+              --prerelease --target "${GITHUB_SHA}"
+          gh release upload v0.0.40 dist/Menome-localapi.apk --clobber
           echo "${VER}" > dist/version.txt
-          gh release upload latest dist/version.txt --clobber
+          gh release upload v0.0.40 dist/version.txt --clobber
           # Tag the source commit with this build version. The tag prefix is
           # not "v*" so this tag does not trigger another build.
           TAG="build-v${VER}"
