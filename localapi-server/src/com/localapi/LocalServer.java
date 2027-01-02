@@ -79,7 +79,9 @@ public final class LocalServer {
             L.w("map root: " + t);
         }
         MapAssets.setContext(app);
+        Helper.init(app);
         MonitorServer.setSharedDir(new File(filesDir, "localapi/gs-attrs"));
+        DevSettings.register(app);
         start(filesDir, PORT);
         // Gameplay server (engine 10068) — stage the runtime bundle, bring up
         // the room-monitor stand-in, then launch the binary. All best-effort:

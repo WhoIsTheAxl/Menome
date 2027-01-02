@@ -61,6 +61,49 @@ public class LocalHttpd extends NanoHTTPD {
         // Diagnostics / logging endpoints (powerful observability).
         if ("GET".equals(verb) && uri != null && uri.startsWith("/localapi/diagnostics/")) {
             String sub = uri.substring("/localapi/diagnostics/".length());
+            if (sub.startsWith("bundle")) {
+                if (sub.endsWith(".zip") || sub.equals("bundle.zip")) {
+                    File z = DiagnosticBundle.create();
+                    if (z == null || !z.exists()) {
+                        return respond("{\"code\":0,\"message\":\"bundle creation failed\"}");
+                    }
+                    try {
+                        byte[] data = new byte[(int) z.length()];
+                        java.io.FileInputStream in = new java.io.FileInputStream(z);
+                        int off = 0;
+                        while (off < data.length) {
+                            int r = in.read(data, off, data.length - off);
+                            if (r < 0) break;
+                            off += r;
+                        }
+                        in.close();
+                        ByteArrayInputStream bais = new ByteArrayInputStream(data);
+                        Response r = newFixedLengthResponse(Response.Status.OK,
+                                "application/zip", bais, data.length);
+                        r.addHeader("Content-Disposition",
+                                "attachment; filename=\"diagnostic-bundle.zip\"");
+                        r.addHeader("Access-Control-Allow-Origin", "*");
+                        L.i("bundle: served " + data.length + " bytes");
+                        return r;
+                    } catch (Throwable t) {
+                        L.e("bundle serve failed: " + t);
+                        return respond("{\"code\":0,\"message\":\"bundle serve failed\"}");
+                    }
+                }
+                return respond(DiagnosticBundle.info().toString());
+            }
+            if (sub.startsWith("health")) {
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("code", 1);
+                out.put("health", GameServerHealth.toJson());
+                org.json.JSONObject gs = new org.json.JSONObject();
+                gs.put("alive", GameServerManager.isAlive());
+                gs.put("listening", GameServerManager.isListening());
+                gs.put("exitReason", GameServerManager.exitReason());
+                gs.put("runtimeMs", GameServerManager.runtimeMs());
+                out.put("gameServer", gs);
+                return respond(out.toString());
+            }
             if (sub.startsWith("logs")) {
                 int n = 200;
                 int minLevel = L.TRACE;

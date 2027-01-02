@@ -274,6 +274,7 @@ public final class GameServerManager {
                 }
                 sLogDir = resolveLogDir();
                 if (sLogDir != null) sLogDir.mkdirs();
+                GameServerHealth.init(sLogDir != null ? sLogDir : (context != null ? context.getFilesDir() : null));
                 // Read optional on-device Box64 knobs (box64.env) before launch.
                 loadBox64Config();
                 // Old GameServer processes from an earlier run (app killed or
@@ -421,6 +422,7 @@ public final class GameServerManager {
                         ? ("1".equals(sBox64Dynarec) ? "dynarec" : "interpreter")
                         : "native";
                 sLaunchTimeMs = System.currentTimeMillis();
+                GameServerHealth.onLaunch();
                 // Capture the child's stdout/stderr directly into gs-stdout.log.
                 // Java opens the file (it has permission to external storage),
                 // and the OS redirects the child's fd 1/2 to that file, so
@@ -470,6 +472,7 @@ public final class GameServerManager {
                             reason = "exit_" + code;
                         }
                         sExitReason = reason;
+                        try { GameServerHealth.onExit(code, reason, runtimeMs); } catch (Throwable ignored) {}
                         boolean willFallback = false;
                         // Auto-fallback: if a Dynarec launch crashes early, retry
                         // once in interpreter mode (BOX64_DYNAREC=0). This is the
@@ -587,6 +590,8 @@ public final class GameServerManager {
     public static String box64NodynaRec() { return sBox64NodynaRec; }
     /** Effective BOX64_DYNAREC_TEST value ("1"/"0"). */
     public static String box64DynarecTest() { return sBox64DynarecTest; }
+    /** Directory where gs-stdout.log / gs-exit.log / server.log live (may be null). */
+    public static File logDir() { return sLogDir; }
     /** True if an auto-fallback from Dynarec to interpreter has happened. */
     public static boolean dynarecFallbackUsed() { return sDynarecFallbackUsed; }
 

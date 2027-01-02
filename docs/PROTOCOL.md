@@ -142,3 +142,57 @@ would give the id → class mapping *with field order*, which the RTTI names alo
 - [ ] Cross-check ids against the Lua-facing packet names in `ClientGame/**/packet/*.lua`
       (`sendBuyRespawn` and friends) to attach meaning to a few ids.
 - [ ] Keep the capture question open: none of this replaces a live capture for framing.
+
+
+## 7. Wire format and dispatch (from volkr-src source)
+
+Source: `volkr-src/dev/logic/Src/Network/` (engine 10068). Grades [V] for mechanism; [I] for 1.24.4 retail.
+
+### 7.1 Transport
+
+- RakNet over UDP. Server listens on `m_localPort` (default `19130`, from ScriptSetting.csv). Client connects to host:port from `ScriptSetting` or dispatch `gAddr`.
+- RakNet `Startup(1, ...)` on client (1 connection), `Startup(maxPlayers, ...)` on server.
+- Timeout: client 10 s, server 10 s (`SetTimeoutTime`); `m_recvedTimeoutThreshold = GetTimeoutTime * 7`.
+- Occasional ping enabled via `enableRaknetPing()`.
+
+### 7.2 Framing (normal data)
+
+- RakNet message id `ID_NORMAL_DATA = ID_USER_PACKET_ENUM + 1 = 135` (0x87) is the first byte of every game message.
+- A single RakNet packet may batch several `DataPacket`s in one `ID_NORMAL_DATA` message: `handleNormalData` loops while unread bits remain, reading one `packetId` (ui16, 7-bit varint) + payload each.
+- `paddingSize = rakPacket->length*8 - rakPacket->bitSize` is reserved; loop stops when unread bits <= paddingSize.
+- On send, `RaknetSession::sendPacket` writes `packet.pid()` (ui16 varint) + encoded payload into a `BitStream`, then appends to a per-channel buffer (`m_bufferedSendData[channel]`). When buffer + payload exceeds `MAX_MESSAGE_SIZE` (576-40-8-4-10-64 = 450 bytes), the buffer is flushed first.
+- The first packet in a buffer gets a leading `ID_NORMAL_DATA` byte. Reliability: channel 0 = RELIABLE, others = RELIABLE_ORDERED. Priority HIGH.
+- Flush happens every `m_sendFrameTime` (or on `m_forceFlush`), writing each channel's buffer via `RakPeerInterface::Send`.
+
+### 7.3 Packet id and payload encoding
+
+- `packetId` is `ui16` written with `Serializer::write(ui16)` -> 7-bit varint (unsigned integral path): 1 byte for ids < 128, 2 bytes for 128..16383.
+- Payload fields follow `DEFINE_NETWORK_SERIALIZER` / `_SERIALIZE_MEMBER` order, written by `Serializer`:
+  - unsigned integers: 7-bit varint (LEB128 style, continuation bit 0x80).
+  - signed integers: zigzag then varint.
+  - `bool`: 1 bit? Actually `stream->Write(bool)` (RakNet bit).
+  - `bool8`: written as ui8.
+  - `string`/`String`: ui32 length (varint) then raw bytes.
+  - `float`/`Real`: 4 bytes raw.
+  - `Vector3`/`Vector3i`: 3 scalars.
+  - containers (`vector<T>`): ui32 size then elements.
+  - encodable classes (netWrite/netRead): recursive.
+- `DataPacket::channel()` returns channel (0..5); `pid()` returns the enum value.
+
+### 7.4 Factory and dispatch
+
+- `C2SDataPacketFactory` / `S2CDataPacketFactory` extend `UFactory<DataPacket, ui16>`: `create(ui16 id)` instantiates the registered packet class by id. Server uses C2S factory (expects client packets); client uses S2C factory.
+- Packet classes are registered at static init via `AutoRegisterPacketC2S.h` / `AutoRegisterPacketS2C.h`.
+- On receive, `handleNormalData` calls `factory->create(packetId)`; if null, logs "unknown packet id" and returns (drops the rest of the batch). Then `decode(&stream)`.
+
+### 7.5 Channel and reliability
+
+- 6 channels (`MAX_CHANNEL = 6`). Channel 0 = unreliable-ish? Actually channel 0 RELIABLE, others RELIABLE_ORDERED. Used to separate ordered streams (movement vs chat etc.).
+
+### 7.6 Timeout / liveness
+
+- `networkThreadMainLoop` sets `m_isAlive = (now - lastRecvedPacketTime < recvedTimeoutThreshold)`. `isAlive()` exposed for health checks. This is the source of "Network is abnormal" style symptoms when the server dies: RakNet closes -> ID_CONNECTION_LOST -> session erased -> onDisconnect -> toast.
+
+### 7.7 Packet catalog
+
+Full id->name->payload table: `docs/PACKET_CATALOG.md`.

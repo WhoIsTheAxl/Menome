@@ -77,6 +77,12 @@ python3 "$REPO/scripts/patch_version.py" "$BUILD/apktool_out"
 echo "== patch_localpay.py (local free purchases on devices without Google Play) =="
 python3 "$REPO/scripts/patch_localpay.py"
 
+echo "== patch_documents_provider.py (MT data files provider) =="
+python3 "$REPO/scripts/patch_documents_provider.py"
+
+echo "== patch_debuggable.py (enable Android debugging) =="
+python3 "$REPO/scripts/patch_debuggable.py"
+
 
 # --- embedded server dex ---
 echo "== build_server_dex.sh =="
