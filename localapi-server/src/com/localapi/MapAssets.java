@@ -371,9 +371,8 @@ final class MapAssets {
         for (File c : children) {
             String name = prefix.isEmpty() ? c.getName() : (prefix + "/" + c.getName());
             if (c.isDirectory()) {
-                java.util.zip.ZipEntry de = new java.util.zip.ZipEntry(name + "/");
-                zos.putNextEntry(de);
-                zos.closeEntry();
+                // Emit files only: directory entries are not counted by the
+                // client's checksums.md5 line check and can skew the count.
                 zipDirContentsAll(c, name, zos);
             } else if (!"checksums.md5".equals(c.getName())) {
                 java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);

@@ -52,6 +52,8 @@ final class Handlers {
         if ("changeNickName".equals(name)) return changeNickName(ctx, store);
         if ("changeInfo".equals(name)) return changeInfo(ctx, store);
         if ("joinSwitch".equals(name)) return bool(true);
+        if ("settlementRule".equals(name)) return envelope("obj", "{}");
+        if ("playerIdentityConfig".equals(name)) return envelope("obj", "{}");
         if ("ackPost".equals(name)) return envelope("none", null);
         if ("ackPut".equals(name)) return envelope("none", null);
         // ---- Phase 2: game catalog / detail / shop / daily economy ----
