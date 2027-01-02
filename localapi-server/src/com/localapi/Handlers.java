@@ -3031,10 +3031,14 @@ final class Handlers {
         long gcubes = product.optLong("gift");
         store.award(u, product.optInt("currency") == 2 ? "golds" : "diamonds", qty);
         store.award(u, "gDiamonds", gcubes);
-        recordPay(store, u, product, qty);
+        recordPay(store, u, product, qty + gcubes);
         L.i("recharge: userId=" + u.optLong("userId") + " sku=" + sku + " +" + qty
                 + " gcubes=" + gcubes);
-        return envelope("obj", rechargeEntity(u, qty + gcubes).toString());
+        // rewardQuantity must NOT include gcubes: the client credits the
+        // currency named by `currency` (1=diamonds/Bcubes, 2=golds) by this
+        // amount, so including gcubes made a Gcube top-up credit Bcubes.
+        // Gcubes are tracked separately in gDiamonds and returned below.
+        return envelope("obj", rechargeEntity(u, qty).toString());
     }
 
     /** POST /pay/api/v3|v4/pay/users/recharge — VIP purchase sets vip level. */
@@ -3126,8 +3130,7 @@ final class Handlers {
         }
         store.save();
         L.i("local purchase: userId=" + userId + " sku=" + sku);
-        JSONObject resp = rechargeEntity(u, (product.optLong("golds") + product.optLong("diamonds")
-                + product.optLong("gift")));
+        JSONObject resp = rechargeEntity(u, (product.optLong("golds") + product.optLong("diamonds")));
         resp.put("vip", u.optInt("vip"));
         resp.put("expireDate", u.optString("expireDate"));
         resp.put("isVipPurchase", product.optBoolean("isVip"));

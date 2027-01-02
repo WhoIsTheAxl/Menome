@@ -1076,6 +1076,10 @@ final class MapAssets {
         try {
             augLock = augLockOut.getChannel().lock();
             augmentBedWarsTerrainLocked(store, perGame, byKey);
+            // Ensure hall terrain reaches app_resources even on the
+            // already-augmented (early-return) path.
+            try { copyHallTerrainToAppResources(store); }
+            catch (Throwable ignored) {}
         } finally {
             try { if (augLock != null) augLock.release(); } catch (Throwable ignored) {}
             try { augLockOut.close(); } catch (Throwable ignored) {}
@@ -1359,6 +1363,46 @@ final class MapAssets {
                 }
             }
         } catch (Throwable ignored) {}
+        // The client renders terrain from anvil files under app_resources
+        // (Media/Scripts/GameSetting/g1001_g1030/BedWar/map), not from the
+        // downloaded map zip. The hall needs r.3.-2.mca there (missing in
+        // the APK) or those chunks render as void. Copy the hall terrain into
+        // that dir so the client can find it.
+        if ("g1046".equals(gameId)) {
+            try {
+                File appResources = new File(store.baseDir().getParentFile()
+                        .getParentFile(), "app_resources");
+                File targetDir = new File(new File(new File(new File(
+                        new File(new File(appResources, "Media"), "Scripts"),
+                        "GameSetting"), "g1001_g1030"), "BedWar"), "map");
+                if (!targetDir.isDirectory()) targetDir.mkdirs();
+                java.util.Map<String, byte[]> src = mcaData;
+                if (src == null || src.isEmpty()) {
+                    // Fallback: read from the bundle map dir.
+                    File bundleDir = new File(store.baseDir().getParentFile(),
+                            "gameserver-bundle");
+                    File bundleMapDir = new File(new File(new File(bundleDir,
+                            "maps"), "g1046"), "m1046_2");
+                    File[] fs = bundleMapDir.listFiles();
+                    src = new java.util.LinkedHashMap<String, byte[]>();
+                    if (fs != null) {
+                        for (File f : fs) {
+                            if (f.isFile() && f.getName().endsWith(".mca")) {
+                                src.put(f.getName(), slurpBin(f));
+                            }
+                        }
+                    }
+                }
+                for (java.util.Map.Entry<String, byte[]> e : src.entrySet()) {
+                    File dst = new File(targetDir, e.getKey());
+                    if (!dst.exists() || dst.length() != e.getValue().length) {
+                        java.io.FileOutputStream fos =
+                                new java.io.FileOutputStream(dst);
+                        try { fos.write(e.getValue()); } finally { fos.close(); }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
         // bytes/tsMs already updated in the cache-bust block above.
         try { entry.put("bytes", origZip.length()); } catch (Throwable ignored) {}
         L.i("maps: augmented " + gameId + " zip with " + mcaData.size()
@@ -1408,6 +1452,33 @@ final class MapAssets {
             }
         }
         return out;
+    }
+
+    /** Copy hall terrain .mca into the client's app_resources BedWar map dir. */
+    private static void copyHallTerrainToAppResources(StateStore store) {
+        try {
+            File bundleDir = new File(store.baseDir().getParentFile(), "gameserver-bundle");
+            File bundleMapDir = new File(new File(new File(bundleDir, "maps"), "g1046"), "m1046_2");
+            File[] fs = bundleMapDir.listFiles();
+            if (fs == null) return;
+            File appResources = new File(store.baseDir().getParentFile().getParentFile(), "app_resources");
+            File targetDir = new File(new File(new File(new File(
+                    new File(new File(appResources, "Media"), "Scripts"),
+                    "GameSetting"), "g1001_g1030"), "BedWar"), "map");
+            if (!targetDir.isDirectory()) targetDir.mkdirs();
+            for (File f : fs) {
+                if (!f.isFile() || !f.getName().endsWith(".mca")) continue;
+                File dst = new File(targetDir, f.getName());
+                if (!dst.exists() || dst.length() != f.length()) {
+                    java.io.FileInputStream in = new java.io.FileInputStream(f);
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+                    try {
+                        byte[] buf = new byte[65536]; int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    } finally { in.close(); out.close(); }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static void copyMcasToBundle(StateStore store, String gameId, String mapId,
