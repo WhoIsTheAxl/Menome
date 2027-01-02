@@ -1312,6 +1312,14 @@ final class MapAssets {
                 }
             }
         } catch (Throwable ignored) {}
+        // Bump the in-memory entry so the client re-downloads the augmented
+        // zip (terrain + patched config) instead of reusing a cached copy
+        // of the pre-augment map.
+        try {
+            entry.put("version", entry.optInt("version", 1) + 1);
+            entry.put("bytes", origZip.length());
+            entry.put("tsMs", System.currentTimeMillis());
+        } catch (Throwable ignored) {}
         L.i("maps: augmented " + gameId + " zip with " + mcaData.size()
                 + " mca, configPatched=" + configPatched
                 + " (" + origZip.length() + " bytes)");

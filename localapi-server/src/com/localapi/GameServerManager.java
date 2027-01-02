@@ -291,7 +291,7 @@ public final class GameServerManager {
                 // uses its 10000 default and the client (engine 10068) rejects
                 // the version check. Write the matching engine version.
                 writeText(new File(sBundleDir, "engineVersion.json"),
-                        "{\"engineVersion\":10068,\"useCmd\":\"false\",\"logLevel\":\"info\"}");
+                        "{\"engineVersion\":10068,\"useCmd\":\"false\",\"logLevel\":\"fatal\"}");
                 // dev/server/src/main.cpp has two config paths: argc==1 opens
                 // serverConfig.json and reads the capitalised production schema
                 // (gameId/gameIp/serverPort/monitorAddr/mapID/...), while argc>1
@@ -361,7 +361,7 @@ public final class GameServerManager {
                 // the bundled x86_64 glibc libs to be EMULATED instead.
                 pb.environment().put("BOX64_EMULATED_LIBS",
                         "libc.so.6:libm.so.6:libgcc_s.so.1:libstdc++.so.6:ld-linux-x86-64.so.2");
-                pb.environment().put("BOX64_LOG", "1");
+                pb.environment().put("BOX64_LOG", "0");
                 pb.environment().put("BOX64_ROLLING_LOG", "16");
                 pb.environment().put("BOX64_HOST_SYSCALL_LOG",
                         (sLogDir == null ? "" : sLogDir.getAbsolutePath()) + "/host-syscall.log");
