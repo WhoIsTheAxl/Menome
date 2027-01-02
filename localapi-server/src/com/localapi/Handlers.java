@@ -1103,7 +1103,7 @@ final class Handlers {
         // phase behavior unchanged.
         // Point the single GameServer at the hall or match script for this dispatch.
         GameServerManager.prepareForGame(engineType);
-        String gameAddr = GameServerManager.awaitGameAddr(8000);
+        String gameAddr = GameServerManager.awaitGameAddr(15000);
         out.put("gaddr", gameAddr != null ? gameAddr : GameServerManager.dispatchGameAddr());
         out.put("dispUrl", LOCAL_BASE_URL);
         out.put("croomid", croomId);

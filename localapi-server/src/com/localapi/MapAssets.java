@@ -371,8 +371,13 @@ final class MapAssets {
         for (File c : children) {
             String name = prefix.isEmpty() ? c.getName() : (prefix + "/" + c.getName());
             if (c.isDirectory()) {
-                // Emit files only: directory entries are not counted by the
-                // client's checksums.md5 line check and can skew the count.
+                // Emit the directory entry so the client extractor can create
+                // the parent folder for nested files (GameTip/*.csv etc.).
+                // Directory entries are not listed in checksums.md5, so they
+                // do not affect the file-count check.
+                java.util.zip.ZipEntry de = new java.util.zip.ZipEntry(name + "/");
+                zos.putNextEntry(de);
+                zos.closeEntry();
                 zipDirContentsAll(c, name, zos);
             } else if (!"checksums.md5".equals(c.getName())) {
                 java.util.zip.ZipEntry e = new java.util.zip.ZipEntry(name);
