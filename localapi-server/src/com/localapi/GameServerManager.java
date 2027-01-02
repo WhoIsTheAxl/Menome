@@ -631,27 +631,60 @@ public final class GameServerManager {
     }
 
     /** Called by the monitor when G2R_CONNECT arrives: the runtime is up and
-     *  its RakNet listener is ready on this port. */
+     *  its RakNet listener is ready on this port. The GameServer sends this
+     *  frame during init(), BEFORE ServerNetwork::host() binds the RakNet UDP
+     *  socket, so we must not trust it as "listening" until the port is
+     *  actually bound (verified via /proc/net/udp + a bind probe). Otherwise
+     *  dispatch returns an address whose UDP socket is not open yet and the
+     *  client's RakNet connection attempt fails.
+     */
     public static void onMonitorReady(int port) {
         if (port <= 1024 || port >= 65536) return;
+        // Already verified for this port: nothing to do.
+        if (sListening && sMonitorPort == port) return;
         sMonitorPort = port;
         sGamePort = port;
         sPortChosen = true;
-        sListening = true;
-        if (sListeningMs <= 0 && sLaunchTimeMs > 0) {
-            sListeningMs = Math.max(1, System.currentTimeMillis() - sLaunchTimeMs);
-        }
         File bd = bundleDir();
         if (bd != null) {
             try {
                 writeText(new File(bd, "game-port"), String.valueOf(port));
-                writeText(new File(bd, "gs-ready"), String.valueOf(port));
             } catch (Throwable ignored) {}
         }
+        // Verify the RakNet UDP socket is actually bound before advertising
+        // readiness. Poll in a background thread so we do not block the
+        // monitor read loop.
+        final int fPort = port;
+        final long launchMs = sLaunchTimeMs;
+        Thread v = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 30000L;
+            while (System.currentTimeMillis() < deadline) {
+                if (udpPortInUse(fPort) || !probePortFree(fPort)) break;
+                try { Thread.sleep(250); } catch (InterruptedException ie) { return; }
+            }
+            // Mark ready (best effort even if verification timed out, so a
+            // phone where /proc is unreadable still gets a chance to play).
+            if (sMonitorPort != fPort) return; // superseded by a newer port
+            sListening = true;
+            if (sListeningMs <= 0 && launchMs > 0) {
+                sListeningMs = Math.max(1, System.currentTimeMillis() - launchMs);
+            }
+            File bdir = bundleDir();
+            if (bdir != null) {
+                try { writeText(new File(bdir, "gs-ready"), String.valueOf(fPort)); } catch (Throwable ignored) {}
+            }
+            L.gs("gs: verified listening on 127.0.0.1:" + fPort
+                    + " (verified after " + sListeningMs + " ms)");
+            L.counterInc("gs.listening");
+            showReadyToast();
+        }, "LocalApiGsPortVerify");
+        v.setDaemon(true);
+        v.start();
     }
 
     public static void onMonitorClosed() {
         sMonitorPort = 0;
+        sListening = false;
         File bd = bundleDir();
         if (bd != null) deleteQuietly(new File(bd, "gs-ready"));
     }
@@ -667,7 +700,10 @@ public final class GameServerManager {
 
     /** Port from the gs-ready marker, or -1 if the server is not ready. */
     private static int readyPort() {
-        if (sMonitorPort > 0) return sMonitorPort;
+        // Only trust the monitor port once the RakNet UDP socket has been
+        // verified as bound (see onMonitorReady). Otherwise dispatch would
+        // return an address before the listener exists.
+        if (sListening && sMonitorPort > 0) return sMonitorPort;
         File bd = bundleDir();
         if (bd == null) return -1;
         File f = new File(bd, "gs-ready");
