@@ -7,6 +7,9 @@ import android.content.DialogInterface;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.EditText;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -76,6 +79,93 @@ public final class DeveloperMenu {
         } catch (Throwable t) {
             L.w("devmenu: show failed: " + t);
         }
+    }
+
+    public static void populate(final Activity activity) {
+        if (activity == null) return;
+        try {
+            if (!Helper.isMainThread()) {
+                Helper.runOnMainThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        populate(activity);
+                    }
+                });
+                return;
+            }
+            ViewGroup container = BmUI.findContainer(activity);
+            if (container == null) {
+                L.w("devmenu: no container for developer screen");
+                return;
+            }
+            if (container.findViewWithTag("devmenu_root") != null) return;
+            LinearLayout root = new LinearLayout(activity);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setTag("devmenu_root");
+            TextView title = new TextView(activity);
+            title.setText("Developer");
+            title.setTextSize(18f);
+            title.setPadding(24, 24, 24, 24);
+            root.addView(title, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            addRow(root, activity, "Console (logs)", new Runnable() {
+                @Override
+                public void run() {
+                    DeveloperConsole.show(activity);
+                }
+            });
+            addRow(root, activity, "Dump view tree", new Runnable() {
+                @Override
+                public void run() {
+                    DeveloperConsole.dumpViewTree(activity);
+                }
+            });
+            addRow(root, activity, "Run command...", new Runnable() {
+                @Override
+                public void run() {
+                    promptCommand(activity);
+                }
+            });
+            addRow(root, activity, "Show diagnostics path", new Runnable() {
+                @Override
+                public void run() {
+                    BmUI.dialog(activity, "Diagnostics",
+                            "127.0.0.1:18080/localapi/diagnostics");
+                }
+            });
+            addRow(root, activity, "Close", new Runnable() {
+                @Override
+                public void run() {
+                    activity.finish();
+                }
+            });
+            container.addView(root, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            L.i("devmenu: populated developer screen");
+        } catch (Throwable t) {
+            L.w("devmenu: populate failed: " + t);
+        }
+    }
+
+    private static void addRow(LinearLayout root, final Activity activity,
+                               String label, final Runnable action) {
+        View row = BmUI.createItemView(activity, label);
+        if (row == null) {
+            Button b = new Button(activity);
+            b.setText(label);
+            row = b;
+        }
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Helper.safe(action);
+            }
+        });
+        root.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
     }
 
     private static void promptCommand(final Activity activity) {

@@ -74,14 +74,9 @@ public final class DevSettings {
                                     }
                                 }
                                 tryInject(a, 0);
-                            } else if (name != null && name.contains("MainActivity")) {
-                                BmUI.injectFloating(a, "devtools_floating", "Developer",
-                                        new View.OnClickListener() {
-                                            @Override
-                                            public void onClick(View v) {
-                                                DeveloperMenu.show(a);
-                                            }
-                                        });
+                            } else if (isDeveloperScreen(a)) {
+                                L.i("devsettings: developer screen resumed: " + name);
+                                DeveloperMenu.populate(a);
                             }
                         } catch (Throwable t) {
                             L.w("devsettings: activity resumed handling failed: " + t);
@@ -111,6 +106,23 @@ public final class DevSettings {
             return SETTINGS_TITLE.equals(title);
         } catch (Throwable t) {
             L.w("devsettings: settings detection failed: " + t);
+            return false;
+        }
+    }
+
+    private static final String DEVELOPER_TITLE = "Developer";
+
+    private static boolean isDeveloperScreen(Activity a) {
+        if (a == null) return false;
+        try {
+            String name = a.getClass().getName();
+            if (name == null || !name.contains("TemplateActivity")) return false;
+            Intent i = a.getIntent();
+            if (i == null) return false;
+            String title = i.getStringExtra(TITLE_EXTRA);
+            return DEVELOPER_TITLE.equals(title);
+        } catch (Throwable t) {
+            L.w("devsettings: developer screen detection failed: " + t);
             return false;
         }
     }
@@ -187,7 +199,7 @@ public final class DevSettings {
                 @Override
                 public void onClick(View v) {
                     L.i("devsettings: developer row tapped");
-                    DeveloperMenu.show(a);
+                    BmUI.openTemplate(a, null, "Developer");
                 }
             });
 

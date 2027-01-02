@@ -55,6 +55,44 @@ def main() -> int:
         if new_text != text:
             yml.write_text(new_text, encoding="utf-8")
             print("apktool.yml version updated")
+
+    # Rebrand the app name on the loading/about screens.
+    for strings_path in root.rglob("strings.xml"):
+        try:
+            text = strings_path.read_text(encoding="utf-8", errors="ignore")
+            new_text = re.sub(
+                r'(<string name="appName">).*?(</string>)',
+                r'\g<1>Menome\g<2>', text)
+            new_text = new_text.replace("BlockMan Go", "Menome")
+            new_text = new_text.replace("Blockman GO", "Menome")
+            if new_text != text:
+                strings_path.write_text(new_text, encoding="utf-8")
+                print("rebranded appName in " + str(strings_path))
+        except Exception as e:
+            print("WARN: strings patch failed for " + str(strings_path) + ": " + str(e))
+
+    # Loading screen hardcoded client version.
+    for smali_path in root.rglob("o.smali"):
+        if "p017p" not in str(smali_path):
+            continue
+        try:
+            text = smali_path.read_text(encoding="utf-8", errors="ignore")
+            new_text = text.replace('"1.24.4"', '"' + ver + '"')
+            if new_text != text:
+                smali_path.write_text(new_text, encoding="utf-8")
+                print("patched loading version in " + str(smali_path))
+        except Exception as e:
+            print("WARN: smali version patch failed: " + str(e))
+
+    # Any remaining "BlockMan Go" text in layouts.
+    for xml_path in root.rglob("*.xml"):
+        try:
+            text = xml_path.read_text(encoding="utf-8", errors="ignore")
+            new_text = text.replace("BlockMan Go", "Menome")
+            if new_text != text:
+                xml_path.write_text(new_text, encoding="utf-8")
+        except Exception:
+            pass
     return 0
 
 
