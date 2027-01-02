@@ -1080,6 +1080,27 @@ final class MapAssets {
             try { if (augLock != null) augLock.release(); } catch (Throwable ignored) {}
             try { augLockOut.close(); } catch (Throwable ignored) {}
         }
+        // Persist the (possibly version-bumped) index so restarts keep the
+        // cache-busting version instead of reverting to the pre-augment value.
+        persistIndex(store);
+    }
+
+    private static void persistIndex(StateStore store) {
+        try {
+            if (byGame == null || byKey == null) return;
+            org.json.JSONObject idx = new org.json.JSONObject();
+            idx.put("packSha256", PACK_SHA256);
+            idx.put("games", new org.json.JSONObject(byGame));
+            java.util.ArrayList<String> keys =
+                    new java.util.ArrayList<String>(byKey.keySet());
+            java.util.Collections.sort(keys);
+            org.json.JSONArray files = new org.json.JSONArray();
+            for (String k : keys) files.put(k);
+            idx.put("files", files);
+            atomicallyWrite(indexFile(store), idx.toString().getBytes("UTF-8"));
+        } catch (Throwable t) {
+            L.e("maps: persist index failed: " + t);
+        }
     }
 
     private static void augmentBedWarsTerrainLocked(StateStore store,
@@ -1199,7 +1220,33 @@ final class MapAssets {
             }
         }
         if (!hasMca && mcaData.isEmpty()) return;
+        // Cache-bust the augmented (terrain + patched spawn) zip so the client
+        // re-downloads it instead of reusing a stale cached copy. Track the
+        // pre-augment version in origVersion so the bump is idempotent across
+        // restarts (a restart must not bump again and force a re-download).
+        // Bump whenever augmentation actually changes content (new .mca added
+        // or config.yml patched), so the client cache-busts. hasMca means the
+        // zip already carried terrain (no change this run).
+        if (!hasMca || configPatched) {
+            try {
+                if (!entry.has("origVersion")) {
+                    entry.put("origVersion", entry.optInt("version", 1));
+                    entry.put("version", entry.optInt("version", 1) + 1);
+                    entry.put("tsMs", System.currentTimeMillis());
+                }
+                entry.put("bytes", origZip.length());
+            } catch (Throwable ignored) {}
+        }
         if (hasMca && !configPatched) {
+            // Already augmented; bump once if never bumped (old client cache).
+            try {
+                if (!entry.has("origVersion")) {
+                    entry.put("origVersion", entry.optInt("version", 1));
+                    entry.put("version", entry.optInt("version", 1) + 1);
+                    entry.put("tsMs", System.currentTimeMillis());
+                    entry.put("bytes", origZip.length());
+                }
+            } catch (Throwable ignored) {}
             copyMcasToBundle(store, gameId, mapId, mcaFilesFromEntries(entries));
             return;
         }
@@ -1312,14 +1359,8 @@ final class MapAssets {
                 }
             }
         } catch (Throwable ignored) {}
-        // Bump the in-memory entry so the client re-downloads the augmented
-        // zip (terrain + patched config) instead of reusing a cached copy
-        // of the pre-augment map.
-        try {
-            entry.put("version", entry.optInt("version", 1) + 1);
-            entry.put("bytes", origZip.length());
-            entry.put("tsMs", System.currentTimeMillis());
-        } catch (Throwable ignored) {}
+        // bytes/tsMs already updated in the cache-bust block above.
+        try { entry.put("bytes", origZip.length()); } catch (Throwable ignored) {}
         L.i("maps: augmented " + gameId + " zip with " + mcaData.size()
                 + " mca, configPatched=" + configPatched
                 + " (" + origZip.length() + " bytes)");
