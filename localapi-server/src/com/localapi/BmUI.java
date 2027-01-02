@@ -118,6 +118,10 @@ final class BmUI {
     /** Inject a simple text row into a view group. Returns the row or null. */
     static View injectRow(ViewGroup parent, String text, View.OnClickListener onClick) {
         if (parent == null) return null;
+        if (!Helper.isMainThread()) {
+            L.w("BmUI: injectRow called off main thread");
+            return null;
+        }
         try {
             Context ctx = parent.getContext();
             TextView tv = new TextView(ctx);
@@ -240,6 +244,10 @@ final class BmUI {
     static View injectItemView(Activity a, String tag, String label,
                               View.OnClickListener onClick) {
         if (a == null) return null;
+        if (!Helper.isMainThread()) {
+            L.w("BmUI: injectItemView called off main thread");
+            return null;
+        }
         ViewGroup container = findContainer(a);
         if (container == null) return null;
         try {
@@ -270,10 +278,14 @@ final class BmUI {
     static View injectFloating(Activity a, String tag, String label,
                                View.OnClickListener onClick) {
         if (a == null) return null;
+        if (!Helper.isMainThread()) {
+            L.w("BmUI: injectFloating called off main thread");
+            return null;
+        }
         try {
             View decor = a.getWindow() == null ? null : a.getWindow().getDecorView();
-            if (!(decor instanceof ViewGroup)) return null;
-            ViewGroup root = (ViewGroup) decor;
+            if (!(decor instanceof android.widget.FrameLayout)) return null;
+            android.widget.FrameLayout root = (android.widget.FrameLayout) decor;
             for (int i = 0; i < root.getChildCount(); i++) {
                 View c = root.getChildAt(i);
                 if (c != null && tag != null && tag.equals(c.getTag())) return c;
@@ -301,6 +313,15 @@ final class BmUI {
     /** Open a Blockman TemplateActivity screen via reflection. */
     static void openTemplate(Activity a, Class fragmentClass, String title) {
         if (a == null || fragmentClass == null) return;
+        if (!Helper.isMainThread()) {
+            Helper.runOnMainThread(new Runnable() {
+                @Override
+                public void run() {
+                    openTemplate(a, fragmentClass, title);
+                }
+            });
+            return;
+        }
         try {
             Helper.invokeStatic("com.sandboxol.center.utils.TemplateUtils", "startTemplate",
                     a, fragmentClass, title == null ? "" : title);
