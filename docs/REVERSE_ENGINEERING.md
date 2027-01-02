@@ -405,3 +405,14 @@ Source: `volkr-src/dev/logic/Src/Network/RaknetInstance.cpp/.h`, `RaknetSession.
 - Android (non-Windows, non-Linux) `ScriptSetting.csv` is at `<root>/Media/Scripts/ScriptSetting.csv` (from `volkr-src` section 28).
 - Selected script path becomes `Media/Scripts/ClientGame/<group>/<name>`; resources load from `<that>/res/resource.cfg`.
 - Override hypothesis remains unverified on device: place a modified `.lua` at `<root>/Media/Scripts/<same relative path>` and check logs. `Root::Instance()->getRootPath()` is the app resource root; if it points at a writable SDCard root and no asset fallback wins, the overlay loads.
+
+## 33. Settings UI and storage space management screen
+
+- Settings screen is `com.sandboxol.center.view.activity.TemplateActivity` with title extra `"Setting"`.
+- Its fragment is `com.sandboxol.blockymods.e.b.ia.k` (`SettingFragment`), layout `res/layout/fragment_setting.xml`.
+- The layout uses `com.sandboxol.blockymods.view.widget.ItemView` rows bound to a ViewModel (`com.sandboxol.blockymods.e.b.ia.m`, `SettingViewModel`).
+- Rows: account safe, reminder, question, check version, about, storage space management, plus a bottom switch-account button.
+- Each row click calls a `ReplyCommand` that opens another `TemplateActivity`/`TemplateFragment` screen via `TemplateUtils.startTemplate(...)` or `TemplateNewUtils.startTemplate(...)`.
+- Storage space management row runs permission request, then opens `TemplateNewActivity` with fragment `com.sandboxol.blockymods.e.b.p019r.k` (`DiskSpaceFragment`) and title `app_disk_space_management`.
+- This confirms the app-level UI system: `TemplateActivity` + `TemplateFragment` + data-bound ViewModel + `ItemView` rows.
+- Injected developer row reuses `ItemView` and currently opens an in-app choice list (many choices), because the injected dex cannot safely compile against the app's androidx fragment classes.

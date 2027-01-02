@@ -160,7 +160,7 @@ public final class DevSettings {
 
             try {
                 itemViewCls.getMethod("setLeftText", CharSequence.class)
-                        .invoke(row, "Developer tools");
+                        .invoke(row, "Developer");
             } catch (Throwable ignored) {
                 // Optional label; row still usable without it.
             }
@@ -176,8 +176,8 @@ public final class DevSettings {
             rowView.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    L.i("devsettings: developer tools row tapped");
-                    DeveloperConsole.show(a);
+                    L.i("devsettings: developer row tapped");
+                    DeveloperMenu.show(a);
                 }
             });
 
