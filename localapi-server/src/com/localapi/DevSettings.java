@@ -61,18 +61,28 @@ public final class DevSettings {
                         try {
                             // Log every activity resume for navigation mapping.
                             logActivityResume(a);
-                            if (!isSettingsActivity(a)) return;
                             String name = (a == null) ? null : a.getClass().getName();
-                            L.i("devsettings: settings activity resumed: " + name);
-                            if (!sHintShown) {
-                                sHintShown = true;
-                                if (a != null) {
-                                    BmUI.toast(a,
-                                            "Developer tools: 127.0.0.1:18080/localapi/diagnostics",
-                                            false);
+                            L.i("devsettings: activity resumed: " + name);
+                            if (isSettingsActivity(a)) {
+                                L.i("devsettings: settings activity resumed: " + name);
+                                if (!sHintShown) {
+                                    sHintShown = true;
+                                    if (a != null) {
+                                        BmUI.toast(a,
+                                                "Developer: 127.0.0.1:18080/localapi/diagnostics",
+                                                false);
+                                    }
                                 }
+                                tryInject(a, 0);
+                            } else if (name != null && name.contains("MainActivity")) {
+                                BmUI.injectFloating(a, "devtools_floating", "Developer",
+                                        new View.OnClickListener() {
+                                            @Override
+                                            public void onClick(View v) {
+                                                DeveloperMenu.show(a);
+                                            }
+                                        });
                             }
-                            tryInject(a, 0);
                         } catch (Throwable t) {
                             L.w("devsettings: activity resumed handling failed: " + t);
                         }

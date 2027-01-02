@@ -124,7 +124,7 @@ final class BmUI {
             tv.setText(text == null ? "" : text);
             tv.setPadding(24, 16, 24, 16);
             tv.setOnClickListener(onClick);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             parent.addView(tv, lp);
@@ -157,5 +157,155 @@ final class BmUI {
             } catch (Throwable ignored) {}
         }
         return out;
+    }
+
+    // ---------------------------------------------------------------- screens
+
+    /** Best-effort name for the current screen/activity. */
+    static String screenName(Activity a) {
+        if (a == null) return "";
+        try {
+            String name = a.getClass().getName();
+            try {
+                android.content.Intent i = a.getIntent();
+                if (i != null) {
+                    String title = i.getStringExtra("template.title");
+                    if (title != null && title.length() > 0) {
+                        name = name + " (" + title + ")";
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return name;
+        } catch (Throwable t) {
+            L.w("BmUI: screenName failed: " + t);
+            return "";
+        }
+    }
+
+    /** Find a reasonable container for UI injection in an activity. */
+    static ViewGroup findContainer(Activity a) {
+        if (a == null) return null;
+        try {
+            // TemplateActivity: flTemplateContainer first child.
+            View container = a.findViewById(0x7f0901c1);
+            if (container instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) container;
+                if (vg.getChildCount() > 0 && vg.getChildAt(0) instanceof ViewGroup) {
+                    return (ViewGroup) vg.getChildAt(0);
+                }
+                return vg;
+            }
+            // Fallback: content view.
+            View content = a.findViewById(android.R.id.content);
+            if (content instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) content;
+                if (vg.getChildCount() > 0 && vg.getChildAt(0) instanceof ViewGroup) {
+                    return (ViewGroup) vg.getChildAt(0);
+                }
+                return vg;
+            }
+            // Last resort: decor view first child.
+            View decor = a.getWindow() == null ? null : a.getWindow().getDecorView();
+            if (decor instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) decor;
+                if (vg.getChildCount() > 0 && vg.getChildAt(0) instanceof ViewGroup) {
+                    return (ViewGroup) vg.getChildAt(0);
+                }
+                return vg;
+            }
+        } catch (Throwable t) {
+            L.w("BmUI: findContainer failed: " + t);
+        }
+        return null;
+    }
+
+    /** Create a Blockman-style ItemView row via reflection. */
+    static View createItemView(Context context, CharSequence label) {
+        if (context == null) return null;
+        try {
+            Class<?> cls = Class.forName("com.sandboxol.blockymods.view.widget.ItemView");
+            Object row = cls.getConstructor(Context.class).newInstance(context);
+            if (!(row instanceof View)) return null;
+            try {
+                cls.getMethod("setLeftText", CharSequence.class).invoke(row, label);
+            } catch (Throwable ignored) {}
+            return (View) row;
+        } catch (Throwable t) {
+            L.w("BmUI: createItemView failed: " + t);
+            return null;
+        }
+    }
+
+    /** Inject a Blockman-style ItemView row into an activity. */
+    static View injectItemView(Activity a, String tag, String label,
+                              View.OnClickListener onClick) {
+        if (a == null) return null;
+        ViewGroup container = findContainer(a);
+        if (container == null) return null;
+        try {
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View c = container.getChildAt(i);
+                if (c != null && tag != null && tag.equals(c.getTag())) return c;
+            }
+            View row = createItemView(container.getContext(), label == null ? "" : label);
+            if (row == null) {
+                row = new TextView(container.getContext());
+                ((TextView) row).setText(label == null ? "" : label);
+            }
+            row.setTag(tag);
+            if (onClick != null) row.setOnClickListener(onClick);
+            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            container.addView(row, lp);
+            L.i("BmUI: injected item view on " + screenName(a));
+            return row;
+        } catch (Throwable t) {
+            L.w("BmUI: injectItemView failed: " + t);
+            return null;
+        }
+    }
+
+    /** Add a small floating button to any activity (multi-screen support). */
+    static View injectFloating(Activity a, String tag, String label,
+                               View.OnClickListener onClick) {
+        if (a == null) return null;
+        try {
+            View decor = a.getWindow() == null ? null : a.getWindow().getDecorView();
+            if (!(decor instanceof ViewGroup)) return null;
+            ViewGroup root = (ViewGroup) decor;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                View c = root.getChildAt(i);
+                if (c != null && tag != null && tag.equals(c.getTag())) return c;
+            }
+            android.widget.Button btn = new android.widget.Button(a);
+            btn.setText(label == null ? "" : label);
+            btn.setTag(tag);
+            if (onClick != null) btn.setOnClickListener(onClick);
+            android.widget.FrameLayout.LayoutParams lp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+            lp.topMargin = 120;
+            lp.rightMargin = 24;
+            root.addView(btn, lp);
+            L.i("BmUI: injected floating button on " + screenName(a));
+            return btn;
+        } catch (Throwable t) {
+            L.w("BmUI: injectFloating failed: " + t);
+            return null;
+        }
+    }
+
+    /** Open a Blockman TemplateActivity screen via reflection. */
+    static void openTemplate(Activity a, Class fragmentClass, String title) {
+        if (a == null || fragmentClass == null) return;
+        try {
+            Helper.invokeStatic("com.sandboxol.center.utils.TemplateUtils", "startTemplate",
+                    a, fragmentClass, title == null ? "" : title);
+        } catch (Throwable t) {
+            L.w("BmUI: openTemplate failed: " + t);
+        }
     }
 }
