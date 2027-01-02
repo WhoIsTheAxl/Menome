@@ -159,10 +159,13 @@ public final class MonitorServer {
         } catch (Throwable t) {
             L.i("monitor: game connection closed (" + t + ")");
             if (registered) {
+                boolean empty;
                 synchronized (LOCK) {
                     sGames.remove(sock);
                     sOuts.remove(sout);
+                    empty = sGames.isEmpty();
                 }
+                if (empty) GameServerManager.onMonitorClosed();
             }
             try { sock.close(); } catch (IOException ignored) {}
         }
@@ -172,6 +175,12 @@ public final class MonitorServer {
         switch (type) {
             case G2R_CONNECT:
                 L.i("monitor: G2R_CONNECT " + abbreviate(json));
+                try {
+                    org.json.JSONObject j = new org.json.JSONObject(json);
+                    org.json.JSONObject cfg = j.optJSONObject("config");
+                    int port = cfg == null ? 0 : cfg.optInt("port", 0);
+                    if (port > 0) GameServerManager.onMonitorReady(port);
+                } catch (Throwable ignored) {}
                 send(R2G_CONNECT_REPLY, "{}");
                 flushPendingAttrs();
                 break;

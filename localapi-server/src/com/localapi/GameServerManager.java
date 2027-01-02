@@ -119,6 +119,10 @@ public final class GameServerManager {
     // port is used instead; dispatch and the readiness checks follow it.
     private static volatile int sGamePort = GAME_PORT;
     private static volatile boolean sPortChosen = false;
+    // Set when the monitor connection reports G2R_CONNECT (server runtime is
+    // up and listening). Mirrored to the gs-ready file so sibling app
+    // processes see it too.
+    private static volatile int sMonitorPort = 0;
     private static volatile File sGsStdout;
     private static volatile int sBindRetries = 0;
     // Ports where the GameServer's own bind failed (EADDRINUSE). Retries skip
@@ -278,7 +282,9 @@ public final class GameServerManager {
                 killOrphanGameServers();
                 sGamePort = chooseGamePort();
                 sPortChosen = true;
+                sMonitorPort = 0;
                 writeText(new File(sBundleDir, "game-port"), String.valueOf(sGamePort));
+                deleteQuietly(new File(sBundleDir, "gs-ready"));
                 L.i("gs: selected UDP port " + sGamePort);
                 writeServerConfig(cfg);
                 // The runtime bundle has no engineVersion.json, so the server
@@ -534,6 +540,10 @@ public final class GameServerManager {
                                 + " mode=" + sBox64Mode
                                 + " (pid=" + pid() + ")");
                         L.counterInc("gs.exits");
+                        sMonitorPort = 0;
+                        if (sBundleDir != null) {
+                            deleteQuietly(new File(sBundleDir, "gs-ready"));
+                        }
                         if (code != 0) {
                             L.e("gs", "gs: abnormal exit code=" + code
                                     + " reason=" + reason);
@@ -608,6 +618,8 @@ public final class GameServerManager {
 
     /** Dispatch.gaddr target while the gameplay server runs. */
     public static String gameAddr() {
+        int rp = readyPort();
+        if (rp > 0) return "127.0.0.1:" + rp;
         if (isAlive()) return "127.0.0.1:" + activePort();
         // (isListening() alone does not prove our app owns the socket if the
         // process exited, so the alive/probe checks stay authoritative.)
@@ -616,6 +628,59 @@ public final class GameServerManager {
         // address, so dispatch must not fall back to the HTTP API port.
         if (MonitorServer.probe()) return "127.0.0.1:" + activePort();
         return null;
+    }
+
+    /** Called by the monitor when G2R_CONNECT arrives: the runtime is up and
+     *  its RakNet listener is ready on this port. */
+    public static void onMonitorReady(int port) {
+        if (port <= 1024 || port >= 65536) return;
+        sMonitorPort = port;
+        sGamePort = port;
+        sPortChosen = true;
+        sListening = true;
+        if (sListeningMs <= 0 && sLaunchTimeMs > 0) {
+            sListeningMs = Math.max(1, System.currentTimeMillis() - sLaunchTimeMs);
+        }
+        File bd = bundleDir();
+        if (bd != null) {
+            try {
+                writeText(new File(bd, "game-port"), String.valueOf(port));
+                writeText(new File(bd, "gs-ready"), String.valueOf(port));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void onMonitorClosed() {
+        sMonitorPort = 0;
+        File bd = bundleDir();
+        if (bd != null) deleteQuietly(new File(bd, "gs-ready"));
+    }
+
+    private static File bundleDir() {
+        if (sBundleDir != null) return sBundleDir;
+        if (sContext != null) {
+            sBundleDir = new File(sContext.getFilesDir(), BUNDLE_DIR);
+            return sBundleDir;
+        }
+        return null;
+    }
+
+    /** Port from the gs-ready marker, or -1 if the server is not ready. */
+    private static int readyPort() {
+        if (sMonitorPort > 0) return sMonitorPort;
+        File bd = bundleDir();
+        if (bd == null) return -1;
+        File f = new File(bd, "gs-ready");
+        if (!f.exists()) return -1;
+        try {
+            int p = Integer.parseInt(readText(f).trim());
+            if (p > 1024 && p < 65536) return p;
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
+    private static void deleteQuietly(File f) {
+        try { if (f != null && f.exists()) f.delete(); } catch (Throwable ignored) {}
     }
 
     /** Pick the first free loopback UDP port at or above GAME_PORT. */
@@ -874,12 +939,11 @@ public final class GameServerManager {
     /** The port the GameServer listens on (shared across app processes via
      *  the game-port file in the bundle dir). */
     private static int activePort() {
-        if (sPortChosen) return sGamePort;
+        // Always trust the shared game-port file: a sibling app process may
+        // have restarted the GameServer on a new port, and this process's
+        // cached sGamePort would then point at the dead old port.
         try {
-            File bd = sBundleDir;
-            if (bd == null && sContext != null) {
-                bd = new File(sContext.getFilesDir(), BUNDLE_DIR);
-            }
+            File bd = bundleDir();
             if (bd != null) {
                 File f = new File(bd, "game-port");
                 if (f.exists()) {
@@ -892,7 +956,7 @@ public final class GameServerManager {
                 }
             }
         } catch (Throwable ignored) {}
-        return GAME_PORT;
+        return sPortChosen ? sGamePort : GAME_PORT;
     }
 
     /**
@@ -903,6 +967,7 @@ public final class GameServerManager {
      */
     public static boolean isListening() {
         if (sListening) return true;
+        if (readyPort() > 0) return true;
         // The GameServer's own bind result is authoritative. The old bind
         // probe gave a false "ready" when another process held the port.
         int bs = bindStateFromStdout();
@@ -1074,6 +1139,11 @@ public final class GameServerManager {
             try { startIfPossible(sContext); } catch (Throwable ignored) {}
         }
         while (true) {
+            int rp = readyPort();
+            if (rp > 0) {
+                sListening = true;
+                return "127.0.0.1:" + rp;
+            }
             if (isListening() && isAlive()) {
                 sListening = true;
                 return "127.0.0.1:" + activePort();
@@ -1081,7 +1151,9 @@ public final class GameServerManager {
             if (System.currentTimeMillis() >= deadline) {
                 // Prefer the process address once launched (the client keeps
                 // retrying RakNet for a while), never the HTTP API port.
-                if (isAlive()) return "127.0.0.1:" + activePort();
+                if (isAlive() || MonitorServer.probe()) {
+                    return "127.0.0.1:" + activePort();
+                }
                 return gameAddr();
             }
             try { Thread.sleep(250); } catch (InterruptedException e) {
