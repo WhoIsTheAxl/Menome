@@ -659,6 +659,11 @@ public final class GameServerManager {
         Thread v = new Thread(() -> {
             long deadline = System.currentTimeMillis() + 30000L;
             while (System.currentTimeMillis() < deadline) {
+                // G2R_CONNECT is sent during Server::init(), before the
+                // RakNet UDP socket is bound. Treat the port as bound only
+                // when Box64 reports a successful bind ("bind done result=0")
+                // or the kernel bind probe fails (port actually in use).
+                if (bindStateFromStdout() == 1) break;
                 if (udpPortInUse(fPort) || !probePortFree(fPort)) break;
                 try { Thread.sleep(250); } catch (InterruptedException ie) { return; }
             }

@@ -3028,11 +3028,13 @@ final class Handlers {
             return fail("unknown product: " + sku);
         }
         long qty = product.optLong("golds") + product.optLong("diamonds");
+        long gcubes = product.optLong("gift");
         store.award(u, product.optInt("currency") == 2 ? "golds" : "diamonds", qty);
-        store.award(u, "gDiamonds", product.optLong("gift"));
+        store.award(u, "gDiamonds", gcubes);
         recordPay(store, u, product, qty);
-        L.i("recharge: userId=" + u.optLong("userId") + " sku=" + sku + " +" + qty);
-        return envelope("obj", rechargeEntity(u, qty).toString());
+        L.i("recharge: userId=" + u.optLong("userId") + " sku=" + sku + " +" + qty
+                + " gcubes=" + gcubes);
+        return envelope("obj", rechargeEntity(u, qty + gcubes).toString());
     }
 
     /** POST /pay/api/v3|v4/pay/users/recharge — VIP purchase sets vip level. */
@@ -3117,13 +3119,15 @@ final class Handlers {
             }
         } else {
             long qty = product.optLong("golds") + product.optLong("diamonds");
+            long gcubes = product.optLong("gift");
             store.award(u, product.optInt("currency") == 2 ? "golds" : "diamonds", qty);
-            store.award(u, "gDiamonds", product.optLong("gift"));
+            store.award(u, "gDiamonds", gcubes);
+            recordPay(store, u, product, qty + gcubes);
         }
-        recordPay(store, u, product, 0);
         store.save();
         L.i("local purchase: userId=" + userId + " sku=" + sku);
-        JSONObject resp = rechargeEntity(u, 0);
+        JSONObject resp = rechargeEntity(u, (product.optLong("golds") + product.optLong("diamonds")
+                + product.optLong("gift")));
         resp.put("vip", u.optInt("vip"));
         resp.put("expireDate", u.optString("expireDate"));
         resp.put("isVipPurchase", product.optBoolean("isVip"));
